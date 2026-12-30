@@ -4871,6 +4871,62 @@ function pdfJadwalGuru(grid, kode) {
             return items.filter(it => !buang.has(it));
         }
 
+        // pdf.js kerap menggabungkan beberapa kata menjadi SATU token (mis. "2-3 Juli",
+        // "Juli 2026") dan menggambar teks yang sama DUA KALI dengan pengelompokan berbeda
+        // (kata per kata + potongan dua kata). Pembaca di bawah menuntut token satu kata,
+        // sehingga tanpa normalisasi ini seluruh baris ditolak ("teks tidak dikenali").
+        // Di sini setiap token dipecah menjadi kata (posisi x disebar proporsional lebar
+        // token) lalu kata kembar pada baris dan posisi yang sama dibuang.
+        function pdfTokenKata(items) {
+            const keluar = [];
+            (items || []).forEach(it => {
+                const teks = String(it.s || '');
+                const kata = teks.trim().split(/\s+/).filter(Boolean);
+                if (kata.length <= 1) { keluar.push(it); return; }
+                const total = teks.trim().length || 1;
+                const wTotal = Number(it.w) || total * 2.6;
+                let pos = 0;
+                kata.forEach(k => {
+                    const i = teks.indexOf(k, pos);
+                    const mulai = i < 0 ? pos : i;
+                    pos = mulai + k.length;
+                    keluar.push(Object.assign({}, it, {
+                        s: k,
+                        x: it.x + Math.round(wTotal * (mulai / total)),
+                        w: Math.max(4, Math.round(wTotal * (k.length / total)))
+                    }));
+                });
+            });
+            keluar.sort((a, b) => (a.p - b.p) || (a.y - b.y) || (a.x - b.x));
+            const hasil = [];
+            const pakai = {};
+            keluar.forEach(it => {
+                const k = it.p + ':' + Math.round(it.y / 2) + ':' + String(it.s).toLowerCase();
+                const tol = Math.max(3, (Number(it.w) || 8) * 0.75);
+                const daftar = pakai[k] || (pakai[k] = []);
+                if (daftar.some(x => Math.abs(x - it.x) <= tol)) return;
+                daftar.push(it.x);
+                hasil.push(it);
+            });
+            return hasil;
+        }
+
+        // Rapatkan kata kembar yang berdempetan pada teks hasil baca (sisa penggambaran ganda).
+        function pdfTeksRapat(s) {
+            const out = [];
+            String(s || '').split(/\s+/).filter(Boolean).forEach(w => {
+                const p = out[out.length - 1];
+                if (p && p.toLowerCase() === w.toLowerCase()) return;
+                out.push(w);
+            });
+            return out.join(' ');
+        }
+
+        // Hari terakhir bulan ke-bl (1-12) pada tahun th.
+        function pdfHariTerakhir(th, bl) {
+            return new Date(Date.UTC(th, bl, 0)).getUTCDate();
+        }
+
         // Token yang boleh menjadi bagian penulisan tanggal
         function pdfTokenTanggal(s) {
             const t = String(s || '').trim().replace(/[()]/g, '').replace(/\*+\)?$/g, '').toLowerCase();
@@ -4907,7 +4963,7 @@ function pdfJadwalGuru(grid, kode) {
                     if (!b) return all;
                     ancor.push({ bl: b, th: tahun ? Number(tahun) : null });
                     return ' ';
-                }).trim();
+                }).replace(/\b\d{4}\b/g, ' ').trim();
                 const angka = sisa.match(/\d{1,2}/g) || [];
                 if (!ancor.length && !blnAcuan) continue;
                 const bl1 = ancor.length ? ancor[0].bl : blnAcuan;
@@ -4916,11 +4972,14 @@ function pdfJadwalGuru(grid, kode) {
                 const bl2 = ancor.length > 1 ? ancor[ancor.length - 1].bl : bl1;
                 const th2 = (ancor.length > 1 && ancor[ancor.length - 1].th) || th1;
                 const d1 = angka.length ? Number(angka[0]) : 1;
-                const d2 = angka.length > 1 ? Number(angka[angka.length - 1]) : d1;
                 // Rentang yang melewati pergantian tahun tanpa tahun di sisi kanan,
                 // mis. "28 Desember 2026 - 8 Januari" -> tahun kanan menjadi 2027.
                 let thKanan = th2;
                 if (bl2 < bl1 && !(ancor.length > 1 && ancor[ancor.length - 1].th)) thKanan = th1 + 1;
+                // Tanpa angka hari (mis. "Maret-April 2027" atau "Mei 2027"): mulai tanggal 1
+                // dan berakhir di hari terakhir bulan tersebut.
+                const d2 = angka.length > 1 ? Number(angka[angka.length - 1])
+                    : (angka.length ? d1 : pdfHariTerakhir(thKanan, bl2));
                 ranges.push([iso(th1, bl1, d1), iso(thKanan, bl2, d2)]);
                 blnAcuan = bl1; thAcuan = th1;
             }
@@ -4968,7 +5027,7 @@ function pdfJadwalGuru(grid, kode) {
                 while (nKiri < its.length && pdfTokenTanggal(String(its[nKiri].s || '').trim())) nKiri++;
                 const kiri = its.slice(0, nKiri).map(i => String(i.s || '').trim()).filter(Boolean);
                 const kanan = its.slice(nKiri).map(i => String(i.s || '').trim()).filter(Boolean);
-                const ket = kanan.join(' ').replace(/\s+/g, ' ').trim();
+                const ket = pdfTeksRapat(kanan.join(' '));
                 // Tahun yang terpotong ke baris berikutnya ("28 Desember 2026 - 8 Januari"
                 // lalu "2027"): lanjutkan rentang, jangan dianggap agenda baru.
                 if (kiri.length === 1 && /^\d{4}$/.test(kiri[0])) {
@@ -5140,7 +5199,9 @@ function pdfJadwalGuru(grid, kode) {
 
         // Pembaca gabungan: format lama (dipakai sebelumnya) + format kolom/tabel
         function pdfBacaAlokasi(items) {
-            const bersih = pdfItemBersih(items);
+            // Normalisasi token pdf.js lebih dulu: pecah token multi-kata dan buang kata
+            // kembar, agar pengenal tanggal/kolom di bawah menerima token satu kata.
+            const bersih = pdfTokenKata(pdfItemBersih(items));
             const baris = pdfKelompokBaris(bersih);
             const lama = pdfAgendaRekap(baris);
             const agendaBaru = pdfAgendaLengkap(baris);
