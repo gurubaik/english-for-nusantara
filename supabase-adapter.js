@@ -7,20 +7,56 @@
     // ditampilkan di tiga tempat: lencana "Supabase" di halaman login, baris pada
     // "Cek Status Sistem" (panel admin), dan fungsi konsol: await efnCekSupabase()
     const C = window.EFN_SB || {};
-    const SB_URL = String(C.https://okqdxmbwtuvbqepocowf.supabase.co || '').trim().replace(/\/+$/, '');
-    const SB_KEY = String(C.sb_publishable_CrOd2Q6uLy03dIcAScDvoQ_yuLC9eLP || '').trim();
+    const SB_URL_MENTAH = String(C.url || '').trim();
+    const SB_KEY = String(C.anonKey || '').trim();
+    // Kunci gaya baru Supabase (sb_publishable_... / sb_secret_...) BUKAN JWT dan tidak
+    // memuat nama proyek, jadi alamat proyek tidak bisa ditebak dari kunci.
+    const KUNCI_BARU = /^sb_[a-z]+_/i.test(SB_KEY);
+
+    // `url` wajib berupa ALAMAT proyek: https://<project-ref>.supabase.co
+    // Boleh ditulis ringkas: cukup <project-ref> (mis. abcdefghijklmnop).
+    function normalisasiUrl(mentah) {
+        let u = String(mentah || '').trim().replace(/\/+$/, '');
+        if (!u) return '';
+        if (/^sb_[a-z]+_/i.test(u)) return '';   // yang diisi kunci, bukan alamat proyek
+        if (/^https?:\/\//i.test(u)) return u.replace(/\/+$/, '');
+        u = u.replace(/^\/+/, '');
+        if (/\.supabase\.(co|in|net)$/i.test(u)) return 'https://' + u;
+        return 'https://' + u + '.supabase.co';
+    }
+    const SB_URL = normalisasiUrl(SB_URL_MENTAH);
+    const urlBerisiKunci = !!SB_URL_MENTAH && !SB_URL;
+
     const status = {
         dikonfigurasi: !!(SB_URL && SB_KEY),
         url: SB_URL,
+        urlMentah: SB_URL_MENTAH,
+        kunci: SB_KEY ? (KUNCI_BARU ? 'publishable' : (/^eyJ/.test(SB_KEY) ? 'jwt' : 'lain')) : 'kosong',
         sdk: false,
         kanal: 'belum',
         rpcOk: 0,
         rpcGagal: 0,
+        viaSupabase: 0,
+        viaAppsScript: 0,
+        // Urutan akses data: Supabase lebih dulu, Apps Script menyusul sebagai cadangan.
+        jalur: 'Apps Script',
         terakhirGalat: '',
         terakhirOk: null,
-        terhubung: false
+        terhubung: false,
+        // null = belum diketahui, true = tabel/fungsi ada, false = supabase/01_skema.sql belum dijalankan
+        skemaSiap: null
     };
     window.EFN_SB_STATUS = status;
+
+    // Proyek Supabase bisa terjangkau dan kunci diterima, tetapi tabel/fungsinya belum ada
+    // (supabase/01_skema.sql belum dijalankan). Keadaan itu bukan 'gagal koneksi', jadi
+    // dibedakan agar pesan yang muncul benar.
+    function catatSkema(httpStatus, teks) {
+        if (httpStatus === 200) { status.skemaSiap = true; return true; }
+        const t = String(teks || '');
+        if (httpStatus === 404 && /PGRST20[25]|Could not find the (table|function)/i.test(t)) status.skemaSiap = false;
+        return false;
+    }
 
     function lencanaStatus() {
         try {
@@ -39,15 +75,29 @@
                 if (status.terhubung) {
                     teks = 'Supabase Terhubung ✓';
                     kelas = 'text-[11px] font-extrabold text-mint';
-                    judul = 'Terbukti tersambung. RPC berhasil: ' + status.rpcOk + ', kanal realtime: ' + status.kanal + ', terakhir: ' + (status.terakhirOk || '-');
+                    judul = 'Jalur data terakhir: ' + status.jalur + ' (urutan: Supabase lebih dulu, Apps Script cadangan). RPC berhasil: ' + status.rpcOk
+                        + ', lewat Supabase: ' + status.viaSupabase + ', cadangan Apps Script: ' + status.viaAppsScript
+                        + ', kanal realtime: ' + status.kanal + ', terakhir: ' + (status.terakhirOk || '-');
+                } else if (status.skemaSiap === false) {
+                    teks = 'Supabase: Skema belum dijalankan';
+                    kelas = 'text-[11px] font-extrabold text-amber-600';
+                    judul = 'Proyek Supabase terjangkau dan kunci diterima, tetapi tabel/fungsi belum ada. Jalankan isi supabase/01_skema.sql di Supabase > SQL Editor. Sementara ini data tetap lewat Apps Script (jalur cadangan).';
                 } else if (status.rpcGagal > 0 || status.kanal === 'CHANNEL_ERROR' || status.kanal === 'TIMED_OUT') {
                     teks = 'Supabase Gagal';
                     kelas = 'text-[11px] font-extrabold text-red-600';
-                    judul = 'Gagal: ' + (status.terakhirGalat || status.kanal) + '. Aplikasi tetap jalan lewat Apps Script.';
+                    judul = 'Gagal: ' + (status.terakhirGalat || status.kanal) + '. Data tetap jalan lewat Apps Script (jalur cadangan).';
                 } else {
                     teks = 'Supabase: Menghubungkan...';
                     judul = 'Terkonfigurasi, belum ada balasan dari Supabase. Jalankan efnCekSupabase() di konsol peramban.';
                 }
+            } else if (urlBerisiKunci) {
+                teks = 'Supabase: URL belum diisi';
+                kelas = 'text-[11px] font-extrabold text-amber-600';
+                judul = 'Kolom url berisi kunci (sb_publishable_...), bukan alamat proyek. Isi url dengan Project URL dari Supabase > Project Settings > Data API, contoh https://abcdefghijkl.supabase.co . Sementara ini data lewat Apps Script.';
+            } else if (SB_KEY && !SB_URL) {
+                teks = 'Supabase: URL belum diisi';
+                kelas = 'text-[11px] font-extrabold text-amber-600';
+                judul = 'Kunci sudah diisi, tetapi url masih kosong. Isi url di supabase-config.js dengan Project URL (https://<project-ref>.supabase.co). Sementara ini data lewat Apps Script.';
             }
             el.textContent = teks;
             el.className = kelas;
@@ -64,10 +114,16 @@
             const rep = {
                 dikonfigurasi: false,
                 url: SB_URL,
+                urlMentah: SB_URL_MENTAH,
+                kunci: status.kunci,
                 terhubung: false,
                 kanal: 'tidak aktif',
+                jalur: 'Apps Script',
                 waktu: new Date().toISOString(),
-                pesan: 'supabase-config.js kosong: aplikasi berjalan lewat Apps Script saja (bukan galat).'
+                pesan: urlBerisiKunci
+                    ? 'Kolom url berisi kunci (sb_publishable_...), bukan alamat proyek. Isi url dengan Project URL: https://<project-ref>.supabase.co'
+                    : (SB_KEY ? 'Kunci sudah diisi tetapi url kosong. Isi url dengan Project URL: https://<project-ref>.supabase.co'
+                              : 'supabase-config.js kosong: aplikasi berjalan lewat Apps Script saja (bukan galat).')
             };
             try { console.warn('[Supabase] BELUM DIATUR.', rep); } catch (e) { /* abaikan */ }
             lencanaStatus();
@@ -80,7 +136,8 @@
     const ready = new Promise(res => {
         if (window.supabase) return res();
         const s = document.createElement('script');
-        s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js';
+        // 2.121.0 (bukan 2.45.4): kunci gaya baru Supabase (sb_publishable_...) butuh SDK terbaru.
+        s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js';
         s.onload = res; s.onerror = res; document.head.appendChild(s);
         // Jaring pengaman: bila CDN tidak menjawab sama sekali (diblokir jaringan sekolah /
         // ekstensi peramban), janji ini tidak boleh menggantung. Dengan ini status SDK
@@ -95,10 +152,14 @@
         try {
             await ready; if (!sb) throw new Error('SDK Supabase belum termuat');
             const r = await sb.rpc(nama, args); if (r.error) throw r.error;
-            status.rpcOk++; status.terhubung = true; status.terakhirOk = new Date().toISOString(); lencanaStatus();
+            status.rpcOk++; status.terhubung = true; status.viaSupabase++;
+            status.jalur = 'Supabase'; status.terakhirOk = new Date().toISOString(); lencanaStatus();
             return r.data;
         } catch (e) {
-            status.rpcGagal++; status.terakhirGalat = String((e && e.message) || e); lencanaStatus();
+            const msg = String((e && e.message) || e);
+            status.rpcGagal++; status.terakhirGalat = msg;
+            if (/PGRST20[25]/.test(msg)) status.skemaSiap = false;
+            lencanaStatus();
             throw e;
         }
     };
@@ -112,22 +173,37 @@
             rest: null,
             kanal: status.kanal,
             sesiGuru: null,
+            kunci: status.kunci,
+            jalur: status.jalur,
+            viaSupabase: status.viaSupabase,
+            viaAppsScript: status.viaAppsScript,
             rpcOk: status.rpcOk,
             rpcGagal: status.rpcGagal,
             galatTerakhir: status.terakhirGalat,
+            skemaSiap: status.skemaSiap,
             terhubung: false,
             waktu: new Date().toISOString()
         };
         try { await ready; rep.sdk = !!sb; } catch (e) { rep.galatSdk = String((e && e.message) || e); }
         // Membaca 1 baris kelas_revisi: anon diizinkan, tanpa data pribadi, tanpa mengubah data.
         try {
-            const r = await fetch(SB_URL + '/rest/v1/kelas_revisi?select=class_code&limit=1', {
-                headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY },
-                cache: 'no-store'
-            });
+            const urlRevisi = SB_URL + '/rest/v1/kelas_revisi?select=class_code&limit=1';
+            rep.header = KUNCI_BARU ? 'apikey' : 'apikey+authorization';
+            let r = await fetch(urlRevisi, { headers: headerKunci(), cache: 'no-store' });
+            // Kunci gaya baru bukan JWT. Bila server menolak bentuk pertama, coba bentuk kedua
+            // (apikey + Authorization) sebelum menyimpulkan koneksi gagal.
+            if (KUNCI_BARU && (r.status === 401 || r.status === 403)) {
+                r = await fetch(urlRevisi, { headers: headerKunci(true), cache: 'no-store' });
+                rep.header = 'apikey+authorization';
+            }
             rep.rest = r.status;
-            if (r.status === 200) rep.terhubung = true;
-            else rep.pesanRest = String(await r.text()).slice(0, 300);
+            if (r.status === 200) { rep.terhubung = true; catatSkema(200, ''); }
+            else {
+                rep.pesanRest = String(await r.text()).slice(0, 300);
+                catatSkema(r.status, rep.pesanRest);
+            }
+            rep.skemaSiap = status.skemaSiap;
+            if (status.skemaSiap === false && !rep.pesan) rep.pesan = 'Proyek terjangkau dan kunci diterima, tetapi tabel/fungsi belum ada: jalankan supabase/01_skema.sql di Supabase > SQL Editor.';
         } catch (e) { rep.galatRest = String((e && e.message) || e); }
         try { if (sb) { const s = await sb.auth.getSession(); rep.sesiGuru = !!(s && s.data && s.data.session); } } catch (e) { /* abaikan */ }
         if (rep.terhubung) { status.terhubung = true; status.terakhirOk = rep.waktu; }
@@ -135,7 +211,32 @@
         try { console.log('[Supabase] ' + (rep.terhubung ? 'TERHUBUNG' : 'TIDAK TERHUBUNG'), rep); } catch (e) { /* abaikan */ }
         return rep;
     };
+    // Kunci gaya lama (JWT anon) dikirim di apikey + Authorization; kunci gaya baru
+    // (sb_publishable_...) bukan JWT sehingga cukup di apikey.
+    function headerKunci(pakaiAuth) {
+        const h = { apikey: SB_KEY };
+        if (pakaiAuth || !KUNCI_BARU) h.Authorization = 'Bearer ' + SB_KEY;
+        return h;
+    }
     const palsu = j => ({ ok: true, json: async () => j, text: async () => JSON.stringify(j) });
+
+    // ===== DETAK KONEKSI =====
+    // Sinyal "terkoneksi" tidak boleh menunggu ada aksi pengguna. Detak membaca 1 baris
+    // kelas_revisi (tanpa data pribadi, tanpa mengubah data) agar lencana berubah sendiri
+    // menjadi "Supabase Terhubung" begitu jaringan siap.
+    async function detak() {
+        if (!status.dikonfigurasi || status.terhubung) return;
+        try {
+            const r = await fetch(SB_URL + '/rest/v1/kelas_revisi?select=class_code&limit=1', { headers: headerKunci(), cache: 'no-store' });
+            if (r && r.status === 200) { status.skemaSiap = true; status.terhubung = true; status.terakhirOk = new Date().toISOString(); lencanaStatus(); }
+            else if (r && r.status === 404) {
+                let t = ''; try { t = await r.text(); } catch (e) { /* abaikan */ }
+                if (catatSkema(r.status, t) === false) { status.terakhirGalat = 'Tabel kelas_revisi belum ada: supabase/01_skema.sql belum dijalankan'; lencanaStatus(); }
+            }
+        } catch (e) { /* diam: penarikan berkala tetap jalan lewat Apps Script */ }
+    }
+    setTimeout(detak, 1500);
+    setInterval(() => { try { if (!document.hidden) detak(); } catch (e) { /* abaikan */ } }, 30000);
     // Waktu server Supabase (kolom "waktu") dipakai menyelaraskan jam perangkat, sama
     // seperti serverTime dari Apps Script: cap waktu (_ts) harus sebanding antar perangkat.
     const catatJam = w => { try { const t = Date.parse(w); if (isFinite(t) && typeof noteServerTime === 'function') noteServerTime({ serverTime: t }); } catch (e) { /* abaikan */ } };
@@ -164,8 +265,14 @@
                         let d;
                         if (k.name) d = await rpc('siswa_masuk', { p_code: b.classCode, p_nama: k.name, p_pin: k.pin });
                         else d = await rpc('siswa_tarik', { p_code: k.code, p_sid: k.sid, p_pin: k.pin, p_sejak: snapCache[k.code] ? (sejak === 'epoch' ? 'epoch' : sejak) : 'epoch' });
-                        if (d && d.error) return palsu({ status: 'not_found' });
+                        // TERKUNCI = pembatasan percobaan dari Supabase; jangan dilewati lewat
+                        // Apps Script karena di sana tidak ada penghitung percobaan.
+                        if (d && d.error === 'TERKUNCI') return palsu({ status: 'error', message: 'Terlalu banyak percobaan masuk. Coba lagi beberapa menit lagi.' });
+                        // Galat lain (mis. skema belum dijalankan, kunci salah, proyek dijeda)
+                        // -> lanjut ke Apps Script sebagai jalur cadangan.
+                        if (d && d.error) { status.viaAppsScript++; status.jalur = 'Apps Script'; status.terakhirGalat = String(d.error); lencanaStatus(); }
                         if (d && d.ok) {
+                            status.jalur = 'Supabase';
                             catatJam(d.waktu);
                             const kelas = d.kelas || { class_code: k.code, rombel_id: state.auth.rombelId, grade: getActiveRombel().grade, label: getActiveRombel().label, owner: state.auth.teacherKey, snapshot: d.snapshot };
                             if (d.kelas && d.kelas.snapshot) snapCache[kelas.class_code] = d.kelas.snapshot; else if (d.snapshot) snapCache[kelas.class_code] = d.snapshot; kelas.snapshot = snapCache[kelas.class_code];
@@ -182,8 +289,14 @@
                     const d = await rpc('siswa_pesan_premium', { p_code: b.classCode, p_sid: String(b.studentId), p_pin: String(b.pin), p_sem: b.sem });
                     return palsu(d.ok ? { status: 'ok', pesanan: d.pesanan } : { status: 'error', message: d.error === 'BELUM_DIBUKA' ? 'Pemesanan Premium belum dibuka guru' : d.error === 'SUDAH_PREMIUM' ? 'Premium semester ini sudah aktif' : 'Pesanan gagal' });
                 }
-            } catch (e) { /* Supabase gagal: lanjut lewat Apps Script */ }
+            } catch (e) {
+                // Supabase gagal: catat lalu lanjut ke Apps Script (jalur cadangan).
+                status.viaAppsScript++; status.jalur = 'Apps Script';
+                status.terakhirGalat = String((e && e.message) || e);
+                lencanaStatus();
+            }
         }
+        if (b) { status.viaAppsScript++; if (status.jalur !== 'Supabase') status.jalur = 'Apps Script'; }
         return fetchAsli.apply(this, arguments);
     };
     const loginAsli = window.handleStudentLogin;
@@ -290,7 +403,12 @@
         }
     }
     const syncAsli = window.syncTeacherToCloud;
-    window.syncTeacherToCloud = function () { dorongGuru(); return syncAsli.apply(this, arguments); };
+    // Urutan akses data: Supabase lebih dulu (cepat, realtime), lalu Apps Script tetap
+    // dipanggil sebagai cadangan sehingga tidak ada perubahan yang hilang bila Supabase mati.
+    window.syncTeacherToCloud = async function () {
+        try { await dorongGuru(); } catch (e) { /* lanjut ke Apps Script */ }
+        return syncAsli.apply(this, arguments);
+    };
     const loginGuruAsli = window.handleTeacherLogin;
     window.handleTeacherLogin = async function (e) {
         let email = '', pin = ''; try { email = normalizeStr(document.getElementById('login-tc-email').value); pin = cleanInputText(document.getElementById('login-tc-pin').value); } catch (x) { /* abaikan */ }

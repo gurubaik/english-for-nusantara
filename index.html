@@ -8773,31 +8773,34 @@ function pdfJadwalGuru(grid, kode) {
 
             add('Gambar banner', true, 'Banner bawaan sudah tertanam di file; tidak perlu unggah gambar terpisah.');
 
-            // ---- Supabase (opsional; hanya aktif bila supabase-config.js diisi) ----
+            // ---- Supabase: jalur pertama; Apps Script jalur cadangan ----
             const sbCfg = window.EFN_SB || {};
-            const sbUrl = String(sbCfg.url || '').trim().replace(/\/+$/, '');
+            const sbSt = window.EFN_SB_STATUS || {};
+            const sbUrl = String(sbSt.url || '').replace(/\/+$/, '');
             const sbKey = String(sbCfg.anonKey || '').trim();
+            const sbUrlMentah = String(sbCfg.url || '').trim();
             if (!sbUrl || !sbKey) {
-                add('Supabase', true, 'Belum diatur (supabase-config.js kosong). Aplikasi berjalan lewat Apps Script saja; ini normal bila belum memakai Supabase.');
+                add('Supabase', true, /^sb_[a-z]+_/i.test(sbUrlMentah)
+                    ? 'Kolom url berisi kunci (sb_publishable_...), bukan alamat proyek. Isi url dengan Project URL dari Supabase > Project Settings > Data API, contoh https://abcdefghijkl.supabase.co . Sementara ini data lewat Apps Script.'
+                    : (sbKey
+                        ? 'Kunci sudah diisi, tetapi url kosong. Isi url dengan Project URL (https://<project-ref>.supabase.co). Sementara ini data lewat Apps Script.'
+                        : 'Belum diatur (supabase-config.js kosong). Aplikasi berjalan lewat Apps Script saja; ini normal bila belum memakai Supabase.'));
             } else {
-                add('Supabase: konfigurasi', true, 'Terisi: ' + sbUrl + ' (kunci anon ' + sbKey.length + ' karakter).');
-                add('Supabase: SDK', !!window.supabase, window.supabase ? 'Termuat dari CDN jsdelivr.' : 'Gagal dimuat; cek koneksi internet atau pemblokiran CDN.');
-                try {
-                    const ctrlSb = new AbortController();
-                    const timerSb = setTimeout(() => ctrlSb.abort(), 10000);
-                    const resSb = await fetch(sbUrl + '/rest/v1/kelas_revisi?select=class_code&limit=1', {
-                        headers: { apikey: sbKey, Authorization: 'Bearer ' + sbKey },
-                        signal: ctrlSb.signal, cache: 'no-store'
-                    });
-                    clearTimeout(timerSb);
-                    add('Supabase: koneksi', resSb.ok, resSb.ok
-                        ? 'Server Supabase menjawab. Data kelas lewat Supabase.'
-                        : 'Jawaban ' + resSb.status + ': ' + String(await resSb.text()).slice(0, 160) + '. Periksa kunci anon dan sudahkah 01_skema.sql dijalankan.');
-                } catch (e) {
-                    add('Supabase: koneksi', false, 'Tidak terjangkau. Periksa URL proyek, kunci anon, atau proyek Supabase sedang dijeda (paket gratis).');
+                add('Supabase: konfigurasi', true, 'URL: ' + sbUrl + '; kunci: ' + (sbSt.kunci || 'anon') + ' (' + sbKey.length + ' karakter).');
+                add('Supabase: SDK', !!window.supabase, window.supabase ? 'Termuat dari CDN jsdelivr (2.121.0).' : 'Gagal dimuat; cek koneksi internet atau pemblokiran CDN.');
+                let repSb = null;
+                try { if (typeof window.efnCekSupabase === 'function') repSb = await window.efnCekSupabase(); } catch (e) { /* abaikan */ }
+                if (repSb) {
+                    add('Supabase: koneksi', !!repSb.terhubung, repSb.terhubung
+                        ? 'Server Supabase menjawab. Data diambil lewat Supabase lebih dulu, Apps Script sebagai cadangan.'
+                        : 'Jawaban ' + repSb.rest + '. ' + (repSb.pesanRest || repSb.galatRest || '') + ' Periksa URL proyek, kunci, dan pastikan 01_skema.sql sudah dijalankan.');
+                    add('Supabase: jalur akses', true, 'Urutan: Supabase -> Apps Script. Jalur data terakhir: ' + (repSb.jalur || '-')
+                        + '. Lewat Supabase: ' + (repSb.viaSupabase || 0) + ', cadangan Apps Script: ' + (repSb.viaAppsScript || 0) + '.');
+                    add('Supabase: realtime', repSb.kanal === 'SUBSCRIBED', 'Status kanal: ' + (repSb.kanal || 'belum')
+                        + '. Realtime menyala setelah login guru atau siswa; bila gagal, penarikan berkala tetap jalan.');
+                } else {
+                    add('Supabase: koneksi', false, 'Pemeriksaan tidak tersedia (supabase-adapter.js tidak termuat).');
                 }
-                const stSb = window.EFN_SB_STATUS || {};
-                add('Supabase: realtime', stSb.kanal === 'SUBSCRIBED', 'Status kanal: ' + (stSb.kanal || 'belum') + '. Realtime menyala setelah login guru atau siswa; bila gagal, penarikan berkala tetap jalan.');
             }
 
             const gas = getGasUrl();

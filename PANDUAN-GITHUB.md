@@ -12,7 +12,7 @@ begitu diekstrak, isi folder hasil ekstrak = akar situs (root repo).
 | `banner.png` | Gambar pratinjau tautan (Open Graph) dan latar beranda. |
 | `og-image.jpg` | Gambar pratinjau saat tautan dibagikan di WhatsApp/media sosial. |
 | `supabase-adapter.js` | Jembatan Supabase: realtime antar perangkat + fallback ke Apps Script. |
-| `supabase-config.js` | **Kosong secara sengaja.** Isi `url` dan `anonKey` proyek Supabase Anda. |
+| `supabase-config.js` | Kunci publik sudah diisi; `url` masih kosong. Isi `url` dengan Project URL (`https://<project-ref>.supabase.co`) - kunci `sb_publishable_...` tidak memuat nama proyek. |
 | `Template_Perhitungan_Nilai.xlsx` | Templat Excel yang ditautkan dari menu rekap nilai. |
 | `PANDUAN-SUPABASE.txt` | Langkah pasang Supabase + penjelasan realtime. |
 | `.nojekyll` | Menonaktifkan pemrosesan Jekyll agar semua berkas tersaji apa adanya. |
@@ -92,7 +92,10 @@ Agar guru dan siswa di perangkat berbeda saling melihat perubahan dalam hitungan
 detik:
 
 1. Jalankan `supabase/01_skema.sql` (dari arsip backup) di Supabase > SQL Editor. Aman diulang.
-2. Isi `supabase-config.js` dengan `url` + `anonKey` proyek Supabase Anda.
+2. Isi `supabase-config.js`: `url` = Project URL (boleh ringkas, cukup `<project-ref>`),
+   `anonKey` = kunci publik (`anon public` lama atau `sb_publishable_...` baru). Urutan
+   akses data: Supabase lebih dulu, Apps Script menyusul sebagai cadangan dan realtime
+   tetap lewat websocket Supabase.
 3. Deploy ulang `Code.gs` di Apps Script (lihat bagian di atas).
 
 Bila `supabase-config.js` dibiarkan kosong, aplikasi tetap berjalan penuh lewat
