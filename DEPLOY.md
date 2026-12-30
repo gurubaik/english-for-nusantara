@@ -43,6 +43,34 @@ Efeknya: rombel kelas lain yang diajar dibuat otomatis saat modul Alokasi Waktu 
 (`alokasiSinkronRombel`, idempoten) - guru TIDAK perlu mengunggah ulang jadwal. Untuk data
 lama yang belum punya `gridJadwal`, unggah sekali lagi berkas jadwal lalu tekan Terapkan.
 
+## Memulihkan data kelas (bila belum pernah mengunduh .json)
+
+Data kelas TIDAK memerlukan berkas JSON manual. Ada tiga lapis salinan:
+
+1. Peramban perangkat ini: `localStorage` kunci `efn_master_permanent`. Jangan hapus data situs
+   dan jangan pakai mode penyamaran.
+2. Google Drive, otomatis: folder `English_For_Nusantara_Database_Permanen`, berkas
+   `teacher_<email>.json` (email dengan semua karakter selain a-z0-9 diganti `_`). Ditulis oleh
+   aksi `syncTeacherDriveBackup` setiap data berubah, saat keluar, saat tab disembunyikan, dan
+   diulang otomatis bila gagal (4 percobaan, jeda 15 detik x percobaan).
+3. Google Sheets di folder yang sama: tab `Data_Guru`, `Data_Siswa_Nilai`, `Data_Materi_Soal`,
+   ditambah tab rekap `Nilai_Guru` (kolom UH per TP, STS, ASAS, Remedial, Katrol, Nilai Akhir).
+
+Cara memulihkan:
+
+- Perangkat lain: masuk sebagai guru dengan **email dan PIN yang sama** (nama berkas cadangan
+  memakai email, jadi email harus sama persis).
+- Di header portal guru klik tombol Drive, lalu pada modal "Sinkronisasi Google Drive":
+  - `Terakhir berhasil sinkron: ...` = bukti cadangan ada. Bila belum ada, tekan `Simpan ke Drive`.
+  - `Lihat file backup di Google Drive` membuka berkas JSON cadangan.
+  - `Pulihkan dari Drive` menarik cadangan dari Drive; `Unduh (.json)` / `Pulihkan (.json)`
+    untuk berkas manual.
+- Pemulihan MENGGABUNG, tidak menimpa: `mergeStudentRecords` memilih nilai dengan cap waktu `_ts`
+  paling baru, jadi data lokal yang lebih baru tidak hilang.
+- Label Drive di header kini jujur: `Tersimpan di Drive • HH.MM`, `Cadangan Drive gagal - periksa`,
+  atau `Belum pernah backup - tekan untuk sinkron`. Sebelumnya selalu `Google Drive Terhubung`
+  asal URL Apps Script terisi, sehingga belum tentu ada cadangan.
+
 ## Server
 
 - `Code.gs` -> tempel di Apps Script, lalu Deploy > Manage deployments > Edit > Version: New version > Deploy.

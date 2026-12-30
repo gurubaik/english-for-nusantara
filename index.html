@@ -674,7 +674,7 @@
                 </div>
 
                 <div class="flex flex-wrap items-center gap-1.5">
-                    <button type="button" onclick="openDriveModal()" class="bg-white text-navy hover:bg-gold text-xs font-extrabold px-3 py-1.5 rounded-xl cursor-pointer inline-flex items-center gap-1.5 shadow-2xs">
+                    <button type="button" id="btn-drive-sync" onclick="openDriveModal()" class="bg-white text-navy hover:bg-gold text-xs font-extrabold px-3 py-1.5 rounded-xl cursor-pointer inline-flex items-center gap-1.5 shadow-2xs">
                         <i data-lucide="hard-drive" class="w-3.5 h-3.5 text-royal"></i>
                         <span id="tc-drive-label">Google Drive Terhubung ✓</span>
                     </button>
@@ -3710,13 +3710,24 @@
             document.getElementById('tc-classcode-badge').textContent = `Kode Kelas: ${r.classCode}`;
             document.getElementById('tc-school-subtitle').textContent = `${sp.profile.sekolah} • ${sp.profile.nama} • TA ${sp.profile.tahunAjaran}`;
 
+            // Label Drive harus JUJUR. Badge lama selalu menulis "Terhubung ✓" asal URL
+            // Apps Script terisi, padahal belum tentu pernah ada cadangan yang berhasil.
             const driveLabel = document.getElementById('tc-drive-label');
-            if (sp.driveSync?.connected || getGasUrl()) {
-                driveLabel.textContent = sp.driveSync?.personalEmail
-                    ? `Drive: ${sp.driveSync.personalEmail}`
-                    : 'Google Drive Terhubung ✓';
+            const btnDrive = document.getElementById('btn-drive-sync');
+            const ds = sp.driveSync || {};
+            const jamSinkron = ds.lastSync ? String(ds.lastSync).split(' ').pop().slice(0, 5) : '';
+            if (!getGasUrl()) {
+                driveLabel.textContent = 'Mode Lokal \u2014 belum ada cadangan';
+                if (btnDrive) btnDrive.title = 'URL Apps Script belum diisi: data hanya ada di peramban ini.';
+            } else if (ds.lastSync) {
+                driveLabel.textContent = (ds.personalEmail ? 'Drive: ' + ds.personalEmail + ' \u2022 ' : 'Tersimpan di Drive \u2022 ') + jamSinkron;
+                if (btnDrive) btnDrive.title = 'Cadangan Drive terakhir berhasil: ' + ds.lastSync + ' \u2014 klik untuk memulihkan atau mengunduh JSON.';
+            } else if (ds.lastError) {
+                driveLabel.textContent = 'Cadangan Drive gagal \u2014 periksa';
+                if (btnDrive) btnDrive.title = 'Percobaan ' + (ds.lastTry || '') + ' gagal: ' + ds.lastError;
             } else {
-                driveLabel.textContent = 'Hubungkan Google Drive Saya';
+                driveLabel.textContent = 'Belum pernah backup \u2014 tekan untuk sinkron';
+                if (btnDrive) btnDrive.title = 'Data belum pernah dikirim ke Google Drive. Buka lalu tekan "Simpan ke Drive".';
             }
 
             const selGrade = document.getElementById('sel-grade');
@@ -9616,6 +9627,8 @@ function pdfJadwalGuru(grid, kode) {
                             🔄 Pulihkan dari Drive
                         </button>
                     </div>
+                    ${!sp.driveSync?.lastSync && !sp.driveSync?.lastError ? `<p class="text-[11px] font-bold" style="color:#b45309">\u26a0 Belum ada cadangan di Google Drive. Tekan "Simpan ke Drive" sekarang agar data kelas aman.</p>` : ''}
+                    ${sp.driveSync?.fileUrl ? `<p class="text-[11px]"><a href="${esiduEsc(sp.driveSync.fileUrl)}" target="_blank" rel="noopener" class="text-royal font-extrabold hover:underline">Lihat file backup di Google Drive \u2197</a></p>` : ''}
                     ${sp.driveSync?.lastSync ? `<p class="text-[11px] text-mint font-bold">Terakhir berhasil sinkron: ${sp.driveSync.lastSync}</p>` : ''}
                     ${sp.driveSync?.lastError ? `<p class="text-[11px] font-bold" style="color:#b45309">⚠ Percobaan ${sp.driveSync.lastTry || ''} gagal: ${esiduEsc(sp.driveSync.lastError)}. Dicoba lagi otomatis; tekan "Simpan ke Drive" untuk mencoba sekarang.</p>` : ''}
                 </div>
