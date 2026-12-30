@@ -1,96 +1,77 @@
-# English For Nusantara — Panduan Deploy & Pemakaian
+# English For Nusantara — Aplikasi Pembelajaran & Administrasi Audit
 
-Aplikasi: `index.html` (portal guru/siswa/admin) + `belajar.html` (materi interaktif),
-didukung `Code.gs` (Google Apps Script) dan Supabase. Data kelas tersimpan di
-Google Drive/Sheets dan (bila Supabase aktif) di proyek Supabase Anda.
+Aplikasi statis satu folder: `index.html` (portal guru/siswa/admin) + `belajar.html` (materi interaktif),
+backend Google Apps Script (`Code.gs`) dan Supabase (opsional, mempercepat sinkronisasi realtime).
 
-## 1. Isi arsip
+## 1. Isi arsip ini
 
 | Berkas | Keterangan |
 |---|---|
-| `index.html` | Aplikasi utama (CSS + JS inline) |
-| `belajar.html` | Materi belajar interaktif, dibuka lewat iframe |
-| `supabase-adapter.js` | Jembatan Supabase (login siswa, sinkron, realtime) |
-| `supabase-config.js` | Isi `url` + `anonKey` proyek Supabase Anda |
-| `banner.png`, `og-image.jpg`, `Template_Perhitungan_Nilai.xlsx` | Aset |
-| `.nojekyll` | Penanda GitHub Pages (arsip "lengkap"); diganti `_config.yml` pada varian Jekyll |
-| `Code.gs`, `supabase/01_skema.sql` | Hanya ada di arsip **lengkap** — jangan diunggah ke repo publik |
-| `PANDUAN-SUPABASE.txt`, `DEPLOY.md`, `PANDUAN-GITHUB.md` | Dokumentasi |
+| index.html | Aplikasi utama (CSS + JS inline) |
+| belajar.html | Materi belajar interaktif (dibuka di iframe) |
+| supabase-adapter.js, supabase-config.js | Jembatan Supabase; kosongkan url/anonKey = jalur Apps Script |
+| banner.png, og-image.jpg | Aset gambar |
+| Template_Perhitungan_Nilai.xlsx | Templat unduhan |
+| .nojekyll | Penanda agar GitHub Pages tidak memproses Jekyll |
 
-## 2. Deploy ke GitHub Pages
+## 2. Unggah ke GitHub Pages
 
-1. Buat repo publik baru (mis. `english-for-nusantara`).
-2. Ekstrak arsip, unggah seluruh isi ke **akar** repo (pastikan `.nojekyll` ikut;
-   di Linux/macOS tekan Ctrl+H agar berkas tersembunyi tampil).
-3. **Settings > Pages**: Source **Deploy from a branch**, Branch **main**, folder
-   **/ (root)**, **Save**.
-4. Tunggu 1–3 menit. Situs: `https://<nama-user>.github.io/<nama-repo>/`.
+1. Buat repositori publik baru (mis. `english-for-nusantara`).
+2. Ekstrak zip ini, lalu unggah SEMUA isi ke akar repo (Add file > Upload files).
+3. Settings > Pages > Source: **Deploy from a branch**, Branch **main**, folder **/ (root)**, Save.
+4. Tunggu 1–3 menit: `https://<user>.github.io/<repo>/`.
 
-Varian **lengkap-jekyll** memakai `_config.yml` berisi `exclude: Code.gs, supabase,
-DEPLOY.md`. Dengan begitu `Code.gs` tetap ada di repo (bisa di-clone) tetapi **tidak**
-terbit di situs.
+## 3. Alokasi Waktu: satu unggahan, libur otomatis
 
-## 3. Backend Apps Script (Code.gs)
+Modul **Alokasi Waktu (Kalender & Jadwal)** hanya meminta dua dokumen sumber pada SATU tombol unggah:
 
-Tempel seluruh isi `Code.gs` di editor Apps Script, lalu
-**Deploy > Manage deployments > Edit > Version: New version > Deploy**.
-Jangan membuat deployment baru agar URL `/exec` tidak berubah. URL itu dibaca
-aplikasi dari `DEFAULT_GAS_URL` di `index.html`.
+- **Kalender Pendidikan** → tanggal mulai/selesai semester, hari libur, agenda tanpa KBM, tanggal STS/SAS.
+- **Jadwal Pelajaran** → hari mengajar & JP tiap kelas, kode guru Bahasa Inggris.
 
-Token WhatsApp disimpan di Script Properties (`WA_TOKEN`, `WA_API_KEY`), bukan di kode.
+Jenis dokumen dikenali otomatis dari hasil baca; satu PDF boleh memuat keduanya. Hasil keduanya
+**digabung** (mengunggah jadwal tidak menghapus agenda kalender, dan sebaliknya), lalu membentuk
+**keterangan** yang dipakai Prota dan Promes.
 
-## 4. Supabase (opsional, untuk realtime)
+**Hari libur tidak lagi diisi manual.** Daftar libur diturunkan otomatis dari kalender pendidikan
+(tombol Hapus per baris tetap ada untuk membuang tanggal yang tidak dipakai).
 
-1. Jalankan `supabase/01_skema.sql` di **SQL Editor** (aman diulang).
-2. Isi `supabase-config.js`:
-   ```js
-   window.EFN_SB = {
-     url: 'https://<project-ref>.supabase.co',
-     anonKey: 'sb_publishable_...'
-   };
-   ```
-   Kunci `sb_publishable_...` adalah kunci publik. **Jangan** menaruh
-   `sb_secret_...` / `service_role` di berkas ini karena berkas ini tersaji publik.
-3. Periksa **Database > Publications > `supabase_realtime`** harus memuat `kelas`
-   dan `kelas_revisi`.
-4. Urutan akses data: **Supabase lebih dulu**, Apps Script sebagai cadangan.
-   Status koneksi tampil di lencana header, di **Admin > Cek Status Sistem**, dan
-   lewat `await efnCekSupabase()` di konsol peramban.
+## 4. Warna kalender
 
-## 5. Alokasi Waktu (Kalender & Jadwal)
+| Warna | Arti |
+|---|---|
+| Merah tebal (`bg-red-500`) | Hari Minggu |
+| Merah tua (`bg-red-700`) | Libur kalender pendidikan |
+| Merah (`bg-red-600`) | Tanggal merah / libur nasional (kalender umum) |
+| Indigo lembut (`bg-indigo-200`) | Pertemuan Bahasa Inggris (rombel aktif / semua kelas) |
+| Indigo sangat lembut (`bg-indigo-100`) | Hari mengajar kelas lain yang Anda ajar |
+| Amber | Kegiatan tanpa KBM |
+| Abu-abu | Sabtu tanpa jadwal sekolah |
+| Putih | Hari efektif sekolah |
 
-- Cukup **dua dokumen sumber**: Kalender Pendidikan dan Jadwal Pelajaran. Keduanya
-  boleh satu PDF yang sama atau dua berkas terpisah; **satu tombol unggah** saja,
-  jenis dokumen dikenali otomatis.
-- Hari libur terbaca otomatis dari kalender pendidikan; tidak ada isian libur manual.
-- Hasil baca keduanya digabung menjadi **keterangan** (tanggal semester, libur,
-  agenda, asesmen, hari & JP tiap kelas) yang dipakai **Prota** dan **Promes**.
-- Rombel untuk kelas lain yang diajar guru dibuat otomatis dari jadwal tersimpan.
-- **Dropdown kelas punya pilihan "Semua Kelas"** (`Semua Kelas (N)`). Saat dipilih:
-  kalender menandai gabungan hari mengajar **semua kelas yang diajar**, legenda
-  menampilkan rincian per kelas, tabel hasil berisi seluruh kelas, keterangan harian
-  menyebut kelas mana belajar tiap tanggal, dan **hasil cetak berlaku untuk semua
-  kelas** (bukan per kelas). Pilih satu kelas di dropdown untuk kembali ke tampilan
-  per kelas; mengganti jenjang juga mematikan mode gabungan.
-- Keterangan warna kalender: indigo tua = pertemuan kelas yang ditinjau (atau semua
-  kelas saat mode gabungan), indigo muda = hari mengajar kelas lain, amber = kegiatan
-  tanpa KBM, rose = libur kalender, abu = Minggu/Sabtu tanpa jadwal, putih = hari
-  efektif sekolah.
+Tanggal merah nasional diambil dari daftar libur bawaan (`KAL_LIBUR_2627`) lewat `kalLiburNasional()`,
+jadi hari seperti 17 Agustus, 25 Desember, dan 1 Januari tetap merah walau tidak tercatat "libur" di PDF.
 
-## 6. Cadangan data
+## 5. Mode "Semua Kelas"
 
-Header menampilkan keadaan Drive yang sebenarnya (`Tersimpan di Drive • jam`,
-`Belum pernah backup`, `Cadangan Drive gagal`). Tombol Drive membuka modal untuk
-**Simpan ke Drive**, **Pulihkan dari Drive**, **Unduh (.json)**, dan **Pulihkan (.json)**.
-Pemulihan menggabung berdasarkan cap waktu (`_ts`), tidak menimpa data yang lebih baru.
-Nama berkas cadangan: `teacher_<email>.json` di folder `English_For_Nusantara_Database_Permanen`.
+Dropdown kelas di kanan atas dan dropdown "Tinjau Rombel" di modul Alokasi Waktu punya opsi
+**Semua Kelas (N)**. Saat aktif, kalender, keterangan harian, tabel hasil, dan hasil cetak
+berlaku untuk semua kelas yang Anda ajar (bukan per kelas).
+
+## 6. Realtime
+
+`supabase-config.js` sudah berisi Project URL + kunci publishable. Realtime aktif setelah
+`supabase/01_skema.sql` dijalankan di Supabase SQL Editor (tabel `kelas_revisi` + publikasi realtime).
+Bila Supabase gagal, aplikasi otomatis kembali ke Apps Script (polling 8–12 detik).
 
 ## 7. Uji
 
-```bash
-npm test      # uji logika (node --test)
-npm run build # validasi + salin ke dist/
+```
+npm test      # uji regresi (parser PDF, warna kalender, ambang sinkron)
+npm run build # validasi index.html + belajar.html lalu salin ke dist/
 ```
 
-Uji mencakup pembaca PDF kalender/jadwal, struktur unggah satu tombol, mode
-"Semua Kelas", dan label cadangan Drive.
+## 8. Catatan keamanan
+
+`Code.gs` dan `supabase/01_skema.sql` adalah kode server: **jangan** diunggah ke repo publik.
+GitHub Pages menyajikan setiap berkas di root repo, sehingga kode server bisa diunduh siapa pun.
+Skrip build menolak arsip unduhan yang memuat keduanya.

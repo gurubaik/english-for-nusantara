@@ -4553,6 +4553,22 @@
             ['2027-05-01', 'Libur Hari Buruh'], ['2027-05-06', 'Libur Kenaikan Yesus Kristus'], ['2027-05-20', 'Libur Hari Raya Waisak'],
             ['2027-06-01', 'Libur Hari Lahir Pancasila'], ['2027-06-28', 'Prakiraan libur akhir tahun pelajaran'], ['2027-06-29', 'Prakiraan libur akhir tahun pelajaran'], ['2027-06-30', 'Prakiraan libur akhir tahun pelajaran']
         ];
+        // Tanggal merah kalender umum (libur nasional) diturunkan dari daftar libur di atas.
+        // Dipakai untuk mewarnai kalender: hari Minggu dan tanggal merah selalu merah tebal
+        // agar mudah dibedakan dari hari efektif sekolah.
+        const KAL_NASIONAL_RE = /HUT RI|Maulid|Natal|Tahun Baru Masehi|Imlek|Nyepi|Idul Fitri|Idul Adha|Isa Al Masih|Hari Buruh|Kenaikan Yesus|Waisak|Pancasila/i;
+        let _kalNasionalCache = null;
+        function kalLiburNasional() {
+            if (_kalNasionalCache) return _kalNasionalCache;
+            const out = {};
+            (KAL_LIBUR_2627 || []).forEach(function (baris) {
+                const tgl = baris && baris[0];
+                const ket = String((baris && baris[1]) || '');
+                if (tgl && KAL_NASIONAL_RE.test(ket)) out[tgl] = ket.replace(/^Libur\s+/i, '').replace(/^Prakiraan\s+Libur\s+/i, '');
+            });
+            _kalNasionalCache = out;
+            return out;
+        }
         // Jadwal default seragam untuk semua kelas (Kelas 7, 8, dan 9 disamakan: 2 pertemuan x 2 JP = 4 JP/minggu)
         const JADWAL_DEFAULT_HARI = { Senin: 2, Kamis: 2 };
         const JADWAL_RB_2627 = {};
@@ -6283,7 +6299,7 @@ function pdfJadwalGuru(grid, kode) {
         }
 
         // Kalender bulanan: tanggal diberi warna sesuai status (libur, akhir pekan, pelajaran, efektif)
-        function renderKalenderBulan(bulanTahun, kelas, pelajaranSet, liburSet, agendaMap, sabtuAktif, pelajaranLain) {
+        function renderKalenderBulan(bulanTahun, kelas, pelajaranSet, liburSet, agendaMap, sabtuAktif, pelajaranLain, liburNasional) {
             const [y, m] = bulanTahun;
             const nama = new Date(y, m, 1).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
             const libur = liburSet || new Set();
@@ -6297,10 +6313,12 @@ function pdfJadwalGuru(grid, kode) {
                 const ymd = alokasiYmd(t);
                 const ag = agenda[ymd];
                 let cls = 'bg-white text-slate-800', tip = 'Hari efektif sekolah';
-                if (t.getDay() === 0) { cls = 'bg-slate-200 text-slate-500'; tip = 'Hari Minggu'; }
-                else if (libur.has(ymd)) { cls = 'bg-rose-300 text-rose-950 font-black'; tip = 'Libur (kalender pendidikan)'; }
-                else if (pelajaranSet && pelajaranSet.has(ymd)) { cls = 'bg-indigo-500 text-white font-black'; tip = 'Pertemuan Bahasa Inggris'; }
-                else if (pelajaranLain && pelajaranLain.has(ymd)) { cls = 'bg-indigo-200 text-indigo-950 font-bold'; tip = 'Hari mengajar kelas lain yang Anda ajar'; }
+                const merah = liburNasional && liburNasional[ymd];
+                if (t.getDay() === 0) { cls = 'bg-red-500 text-white font-black'; tip = 'Hari Minggu'; }
+                else if (libur.has(ymd)) { cls = 'bg-red-700 text-white font-black'; tip = 'Libur kalender pendidikan' + (ag && ag.ket ? ': ' + ag.ket : ''); }
+                else if (merah) { cls = 'bg-red-600 text-white font-black'; tip = 'Tanggal merah / libur nasional: ' + merah; }
+                else if (pelajaranSet && pelajaranSet.has(ymd)) { cls = 'bg-indigo-200 text-indigo-950 font-bold'; tip = 'Pertemuan Bahasa Inggris'; }
+                else if (pelajaranLain && pelajaranLain.has(ymd)) { cls = 'bg-indigo-100 text-indigo-900'; tip = 'Hari mengajar kelas lain yang Anda ajar'; }
                 else if (ag && ag.jenis === 'tanpaKBM') { cls = 'bg-amber-300 text-amber-950 font-black'; tip = 'Tanpa KBM: ' + ag.ket; }
                 else if (t.getDay() === 6 && sabtuAktif === false) { cls = 'bg-slate-200 text-slate-500'; tip = 'Hari Sabtu tanpa jadwal sekolah'; }
                 cells.push(`<td class="${cls} text-center border border-slate-200 p-0.5" title="${escEd(tip)}">${dd}</td>`);
@@ -6488,7 +6506,8 @@ function pdfJadwalGuru(grid, kode) {
                     });
                 });
             })();
-            const gridKal = bulanKal.map(bk => renderKalenderBulan(bk, null, pelajaranSet, new Set(liburTerpakai), agendaMap, sabtuAktifKal, pelajaranLainSet)).join('');
+            const liburNasionalMap = kalLiburNasional();
+            const gridKal = bulanKal.map(bk => renderKalenderBulan(bk, null, pelajaranSet, new Set(liburTerpakai), agendaMap, sabtuAktifKal, pelajaranLainSet, liburNasionalMap)).join('');
             const hariAktifTeks = ALOK_HARI.map(h => `${h} ${hariRb[h] && hariRb[h].aktif ? '✓' : '–'}`).join(' · ');
             const legendaKal = (() => {
                 const kotak = (cls, teks) => `<span class="inline-flex items-center gap-1.5"><span class="inline-block w-3.5 h-3.5 rounded border border-slate-300 ${cls}"></span>${escEd(teks)}</span>`;
@@ -6510,11 +6529,13 @@ function pdfJadwalGuru(grid, kode) {
                 return `<div class="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
                     <p class="text-[11px] font-extrabold text-navy uppercase">Keterangan warna kalender${semuaKelas ? ' • Semua Kelas' : ''}</p>
                     <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-700">
-                        ${kotak('bg-indigo-500', semuaKelas ? 'Pertemuan Bahasa Inggris (semua kelas yang Anda ajar)' : 'Pertemuan Bahasa Inggris (' + activeRb.label + ')')}
-                        ${semuaKelas ? '' : kotak('bg-indigo-200', 'Hari mengajar kelas lain yang Anda ajar')}
+                        ${kotak('bg-red-500', 'Hari Minggu')}
+                        ${kotak('bg-red-700', 'Libur kalender pendidikan')}
+                        ${kotak('bg-red-600', 'Tanggal merah / libur nasional')}
+                        ${kotak('bg-indigo-200', semuaKelas ? 'Pertemuan Bahasa Inggris (semua kelas yang Anda ajar)' : 'Pertemuan Bahasa Inggris (' + activeRb.label + ')')}
+                        ${semuaKelas ? '' : kotak('bg-indigo-100', 'Hari mengajar kelas lain yang Anda ajar')}
                         ${kotak('bg-amber-300', 'Kegiatan tanpa KBM')}
-                        ${kotak('bg-rose-300', 'Libur kalender pendidikan')}
-                        ${kotak('bg-slate-200', 'Minggu / Sabtu tanpa jadwal')}
+                        ${kotak('bg-slate-200', 'Sabtu tanpa jadwal sekolah')}
                         ${kotak('bg-white', 'Hari efektif sekolah')}
                     </div>
                     ${semuaKelas ? `<p class="text-[11px] text-slate-600">Hari mengajar gabungan semua kelas: ${escEd(barisHariGabung)}</p>${rincianKelas}` : ''}
