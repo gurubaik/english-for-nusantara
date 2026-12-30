@@ -1,77 +1,91 @@
-# English For Nusantara — Aplikasi Pembelajaran & Administrasi Audit
+# Panduan Deploy English For Nusantara ke GitHub Pages
 
-Aplikasi statis satu folder: `index.html` (portal guru/siswa/admin) + `belajar.html` (materi interaktif),
-backend Google Apps Script (`Code.gs`) dan Supabase (opsional, mempercepat sinkronisasi realtime).
+## 1. Isi arsip
 
-## 1. Isi arsip ini
+`siap-upload` (tanpa kode server) berisi berkas di akar arsip, sehingga hasil
+ekstrak langsung menjadi akar repo:
 
 | Berkas | Keterangan |
 |---|---|
-| index.html | Aplikasi utama (CSS + JS inline) |
-| belajar.html | Materi belajar interaktif (dibuka di iframe) |
-| supabase-adapter.js, supabase-config.js | Jembatan Supabase; kosongkan url/anonKey = jalur Apps Script |
-| banner.png, og-image.jpg | Aset gambar |
-| Template_Perhitungan_Nilai.xlsx | Templat unduhan |
-| .nojekyll | Penanda agar GitHub Pages tidak memproses Jekyll |
+| `index.html` | Porta guru, siswa, admin |
+| `belajar.html` | Materi belajar interaktif (iframe) |
+| `banner.png`, `og-image.jpg` | Aset gambar |
+| `supabase-adapter.js`, `supabase-config.js` | Jalur Supabase (realtime) + cadangan Apps Script |
+| `Template_Perhitungan_Nilai.xlsx` | Templat Excel |
+| `.nojekyll` | Menyajikan seluruh berkas apa adanya |
+| `PANDUAN-GITHUB.md`, `PANDUAN-SUPABASE.txt`, `DEPLOY.md` | Dokumentasi |
 
-## 2. Unggah ke GitHub Pages
+Arsip `lengkap` menambah `Code.gs` dan `supabase/01_skema.sql`. Jangan unggah
+keduanya ke repo publik: GitHub Pages menyajikan setiap berkas di akar repo.
 
-1. Buat repositori publik baru (mis. `english-for-nusantara`).
-2. Ekstrak zip ini, lalu unggah SEMUA isi ke akar repo (Add file > Upload files).
-3. Settings > Pages > Source: **Deploy from a branch**, Branch **main**, folder **/ (root)**, Save.
-4. Tunggu 1–3 menit: `https://<user>.github.io/<repo>/`.
+## 2. Langkah unggah
 
-## 3. Alokasi Waktu: satu unggahan, libur otomatis
+1. Ekstrak zip.
+2. Unggah ke akar repo (Add file > Upload files). Pastikan `.nojekyll` ikut
+   (di Linux/macOS tekan Ctrl+H agar berkas tersembunyi tampil).
+3. Settings > Pages: Source **Deploy from a branch**, Branch **main**,
+   folder **/ (root)**, Save.
+4. Tunggu 1-3 menit, buka `https://<nama-user>.github.io/<nama-repo>/`.
 
-Modul **Alokasi Waktu (Kalender & Jadwal)** hanya meminta dua dokumen sumber pada SATU tombol unggah:
+## 3. Alokasi Waktu: kalender dan jadwal
 
-- **Kalender Pendidikan** → tanggal mulai/selesai semester, hari libur, agenda tanpa KBM, tanggal STS/SAS.
-- **Jadwal Pelajaran** → hari mengajar & JP tiap kelas, kode guru Bahasa Inggris.
+Sumber data hanya dua: **Kalender Pendidikan** dan **Jadwal Pelajaran**.
 
-Jenis dokumen dikenali otomatis dari hasil baca; satu PDF boleh memuat keduanya. Hasil keduanya
-**digabung** (mengunggah jadwal tidak menghapus agenda kalender, dan sebaliknya), lalu membentuk
-**keterangan** yang dipakai Prota dan Promes.
+- Panel "0. Unggah Kalender Pendidikan & Jadwal Pelajaran" memuat **satu** tombol
+  unggah. Jenis dokumen dikenali otomatis (ada agenda = kalender, ada grid = jadwal),
+  dan satu PDF boleh memuat keduanya.
+- Mengunggah salah satu tidak menghapus hasil yang lain.
+- Hari libur terbaca otomatis dari kalender; tidak ada lagi isian libur manual.
+- Setelah diterapkan, terbentuk keterangan (tanggal semester, libur, agenda, asesmen,
+  hari mengajar dan JP tiap kelas) yang dipakai Prota dan Promes.
+- Kelas yang diajar tapi belum punya rombel dibuat otomatis (bisa dimatikan).
 
-**Hari libur tidak lagi diisi manual.** Daftar libur diturunkan otomatis dari kalender pendidikan
-(tombol Hapus per baris tetap ada untuk membuang tanggal yang tidak dipakai).
+### Mode Semua Kelas
+
+Dropdown kelas di kanan atas dan "Tinjau Rombel" berisi `Semua Kelas (N)`.
+Di mode itu kalender, keterangan harian, bagian hasil, dan hasil cetak memuat
+seluruh kelas yang Anda ajar. Pilih satu kelas untuk kembali per kelas.
 
 ## 4. Warna kalender
 
 | Warna | Arti |
 |---|---|
-| Merah tebal (`bg-red-500`) | Hari Minggu |
-| Merah tua (`bg-red-700`) | Libur kalender pendidikan |
-| Merah (`bg-red-600`) | Tanggal merah / libur nasional (kalender umum) |
-| Indigo lembut (`bg-indigo-200`) | Pertemuan Bahasa Inggris (rombel aktif / semua kelas) |
-| Indigo sangat lembut (`bg-indigo-100`) | Hari mengajar kelas lain yang Anda ajar |
+| Merah tebal | Hari Minggu |
+| Merah tebal | Tanggal merah / libur nasional (kalender umum) |
+| Merah muda | Libur kalender pendidikan |
+| Indigo lembut | Pertemuan Bahasa Inggris |
+| Indigo sangat lembut | Hari mengajar kelas lain yang Anda ajar |
 | Amber | Kegiatan tanpa KBM |
-| Abu-abu | Sabtu tanpa jadwal sekolah |
+| Abu | Sabtu tanpa jadwal sekolah |
 | Putih | Hari efektif sekolah |
 
-Tanggal merah nasional diambil dari daftar libur bawaan (`KAL_LIBUR_2627`) lewat `kalLiburNasional()`,
-jadi hari seperti 17 Agustus, 25 Desember, dan 1 Januari tetap merah walau tidak tercatat "libur" di PDF.
+## 5. Memulihkan data kelas
 
-## 5. Mode "Semua Kelas"
+1. Perangkat yang sama: data ada di `localStorage` kunci `efn_master_permanent`.
+2. Lintas perangkat: masuk dengan email dan PIN guru yang sama, lalu tombol Drive
+   di header > **Pulihkan dari Drive**. Pemulihan menggabung, tidak menimpa data
+   yang lebih baru.
+3. Langsung dari Drive: folder `English_For_Nusantara_Database_Permanen`, berkas
+   `teacher_<email>.json` (huruf kecil, selain a-z0-9 jadi `_`).
+4. Google Sheets di folder yang sama: `Data_Guru`, `Data_Siswa_Nilai`, `Data_Materi_Soal`,
+   dan tab rekap `Nilai_Guru`.
 
-Dropdown kelas di kanan atas dan dropdown "Tinjau Rombel" di modul Alokasi Waktu punya opsi
-**Semua Kelas (N)**. Saat aktif, kalender, keterangan harian, tabel hasil, dan hasil cetak
-berlaku untuk semua kelas yang Anda ajar (bukan per kelas).
+Label Drive di header sekarang jujur: `Tersimpan di Drive • HH.MM` bila pernah
+berhasil, `Belum pernah backup — tekan untuk sinkron` bila belum, dan
+`Cadangan Drive gagal — periksa` bila gagal.
 
-## 6. Realtime
+## 6. Supabase (realtime)
 
-`supabase-config.js` sudah berisi Project URL + kunci publishable. Realtime aktif setelah
-`supabase/01_skema.sql` dijalankan di Supabase SQL Editor (tabel `kelas_revisi` + publikasi realtime).
-Bila Supabase gagal, aplikasi otomatis kembali ke Apps Script (polling 8–12 detik).
+1. Jalankan `supabase/01_skema.sql` di Supabase > SQL Editor.
+2. Periksa Database > Publications > `supabase_realtime` memuat `kelas` dan `kelas_revisi`.
+3. Isi `supabase-config.js`: `url` (https://<ref>.supabase.co) dan `anonKey`
+   (kunci `sb_publishable_...`). Jangan pernah memakai kunci `sb_secret_...` di
+   berkas ini karena berkas ini tersaji publik.
+4. Urutan akses: Supabase lebih dulu, Apps Script menyusul sebagai cadangan.
 
 ## 7. Uji
 
 ```
-npm test      # uji regresi (parser PDF, warna kalender, ambang sinkron)
-npm run build # validasi index.html + belajar.html lalu salin ke dist/
+npm test     # uji warna kalender, pembaca PDF, struktur unggah
+npm run build
 ```
-
-## 8. Catatan keamanan
-
-`Code.gs` dan `supabase/01_skema.sql` adalah kode server: **jangan** diunggah ke repo publik.
-GitHub Pages menyajikan setiap berkas di root repo, sehingga kode server bisa diunduh siapa pun.
-Skrip build menolak arsip unduhan yang memuat keduanya.
