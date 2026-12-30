@@ -4621,7 +4621,7 @@ function pdfAgendaRekap(lines) {
 
 function pdfTipeAgenda(ket) {
   const k = ket.toLowerCase();
-  if (/libur|perencanaan|upacara hut ri/.test(k)) return 'libur';
+  if (/libur|perencanaan|upacara hut ri|cuti bersama/.test(k)) return 'libur';
   if (/asesmen sumatif|pekan asesmen|asesmen akhir/.test(k)) return 'asesmen';
   if (/jeda|mpls|orientasi|pengenalan|penetapan rapor|pembagian rapor|tanggal penetapan rapor|prakiraan pelaksanaan tka|pengumuman kelulusan/.test(k)) return 'tanpaKBM';
   return 'kegiatan';
@@ -4721,7 +4721,7 @@ function pdfJadwalGuru(grid, kode) {
                 const page = await doc.getPage(p);
                 const vp = page.getViewport({ scale: 1 });
                 const tc = await page.getTextContent();
-                tc.items.forEach(i => { if (i.str && i.str.trim()) items.push({ p, s: i.str, x: Math.round(i.transform[4]), y: Math.round(vp.height - i.transform[5]) }); });
+                tc.items.forEach(i => { if (i.str && i.str.trim()) items.push({ p, s: i.str, x: Math.round(i.transform[4]), y: Math.round(vp.height - i.transform[5]), w: Math.round(i.width || 0) }); });
             }
             return items;
         }
@@ -4735,9 +4735,8 @@ function pdfJadwalGuru(grid, kode) {
             showToast('Membaca PDF...');
             try {
                 const items = await pdfBacaItems(file);
-                const lines = pdfKelompokBaris(items);
-                const { agenda, rekap } = pdfAgendaRekap(lines);
-                const grid = pdfGridJadwal(lines);
+                const baca = pdfBacaAlokasi(items);
+                const agenda = baca.agenda, rekap = baca.rekap, grid = baca.grid;
                 if (!agenda.length && !Object.keys(grid).length) { showToast('PDF tidak mengandung kalender atau jadwal yang bisa dibaca.'); return; }
                 const sp = getActiveSpace();
                 if (window.efnPdfUrl) URL.revokeObjectURL(window.efnPdfUrl);
@@ -4745,13 +4744,331 @@ function pdfJadwalGuru(grid, kode) {
                 state.alokasiKonfirmasi = {
                     nama: file.name, dibacaPada: new Date().toISOString(),
                     sem: 'ALL', kode: '10', mode: 'saya',
-                    agenda, rekap, grid, tambahan: '', guru: pdfGuruDaftar(items)
+                    agenda, rekap, grid, tambahan: '', guru: baca.guru,
+                    judul: baca.judul, catatan: baca.catatan
                 };
                 renderWorkspace('alokasi-waktu');
-                showToast(`PDF dibaca: ${agenda.length} agenda, ${Object.keys(grid).length} kelas. Periksa lalu terapkan.`);
+                showToast(`PDF dibaca: ${agenda.length} agenda, ${Object.keys(grid).length} kelas, ${Object.keys(baca.guru || {}).length} kode guru. Periksa lalu terapkan.`);
             } catch (e) {
                 showToast('Gagal membaca PDF: ' + e.message);
             }
+        }
+
+        // =========================================================================
+        // PEMBACA TAMBAHAN: jadwal bergaya kolom kelas & kalender bergaya tabel
+        // (contoh: "JADWAL PELAJARAN SEMESTER" dan "Kalender Pendidikan" Provinsi)
+        // =========================================================================
+
+        // PDF sering menarik teks dua kali (huruf normal + huruf berjarak) sehingga
+        // muncul potongan ganda. Buang potongan yang hanya awalan/akhiran token lain.
+        function pdfItemBersih(items) {
+            const buang = new Set();
+            const grup = {};
+            items.forEach(it => { const k = it.p + ':' + Math.round(it.y / 3); (grup[k] = grup[k] || []).push(it); });
+            Object.keys(grup).forEach(k => {
+                const g = grup[k];
+                g.forEach(a => {
+                    if (buang.has(a)) return;
+                    const sa = String(a.s || '').trim();
+                    const wa = Number(a.w) || sa.length * 2.6;
+                    g.forEach(b => {
+                        if (a === b || buang.has(b)) return;
+                        if (Math.abs(a.y - b.y) > 2) return;
+                        const sb = String(b.s || '').trim();
+                        if (!sb || sb.length >= sa.length) return;
+                        if (b.x < a.x - 2 || b.x > a.x + wa + 2) return;
+                        if (sa.indexOf(sb) === 0 || sa.slice(-sb.length) === sb) buang.add(b);
+                    });
+                });
+            });
+            return items.filter(it => !buang.has(it));
+        }
+
+        // Token yang boleh menjadi bagian penulisan tanggal
+        function pdfTokenTanggal(s) {
+            const t = String(s || '').trim().replace(/[()]/g, '').replace(/\*+\)?$/g, '').toLowerCase();
+            if (!t) return false;
+            if (/^\d{1,4}$/.test(t)) return true;
+            if (/^\d{1,2}[-\u2013\u2014]\d{1,2},?$/.test(t)) return true;
+            if (/^\d{1,2}[-\u2013\u2014]?$/.test(t)) return true;
+            if (/^(s\.?d\.?|sampai|hingga|-|\u2013|\u2014|,)$/.test(t)) return true;
+            const m = t.match(/^([a-z]+)(?:[-\u2013\u2014]([a-z]+))?$/);
+            if (m && PDF_BULAN_KEY[m[1].slice(0, 3)] && (!m[2] || PDF_BULAN_KEY[m[2].slice(0, 3)])) return true;
+            return false;
+        }
+
+        // "15 Juli 2026" | "2-3 Juli 2026" | "15-17, 20-21 Juli 2026" |
+        // "26 Juli - 01 Agustus 2026" | "3 s.d 31 Agustus 2026" | "Mei 2027"
+        function pdfRentang(teks) {
+            const s = String(teks || '').toLowerCase()
+                .replace(/[\u2013\u2014]/g, '-')
+                .replace(/\bs\.?\s?d\.?\b/g, ' - ')
+                .replace(/\*+\)?/g, ' ')
+                .replace(/[()`]/g, ' ')
+                .replace(/\s*-\s*/g, '-')
+                .replace(/\s+/g, ' ')
+                .trim();
+            if (!s) return null;
+            const iso = (th, bl, d) => `${th}-${String(bl).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+            const grup = s.split(',').map(x => x.trim()).filter(Boolean);
+            const ranges = [];
+            let blnAcuan = null, thAcuan = null;
+            for (let gi = grup.length - 1; gi >= 0; gi--) {
+                const ancor = [];
+                const sisa = grup[gi].replace(/([a-z]{3,9})\s*(\d{4})?/g, (all, nama, tahun) => {
+                    const b = pdfBulanDariTeks(nama);
+                    if (!b) return all;
+                    ancor.push({ bl: b, th: tahun ? Number(tahun) : null });
+                    return ' ';
+                }).trim();
+                const angka = sisa.match(/\d{1,2}/g) || [];
+                if (!ancor.length && !blnAcuan) continue;
+                const bl1 = ancor.length ? ancor[0].bl : blnAcuan;
+                const th1 = (ancor.length && (ancor[0].th || ancor[ancor.length - 1].th)) || thAcuan;
+                if (!bl1 || !th1) continue;
+                const bl2 = ancor.length > 1 ? ancor[ancor.length - 1].bl : bl1;
+                const th2 = (ancor.length > 1 && ancor[ancor.length - 1].th) || th1;
+                const d1 = angka.length ? Number(angka[0]) : 1;
+                const d2 = angka.length > 1 ? Number(angka[angka.length - 1]) : d1;
+                // Rentang yang melewati pergantian tahun tanpa tahun di sisi kanan,
+                // mis. "28 Desember 2026 - 8 Januari" -> tahun kanan menjadi 2027.
+                let thKanan = th2;
+                if (bl2 < bl1 && !(ancor.length > 1 && ancor[ancor.length - 1].th)) thKanan = th1 + 1;
+                ranges.push([iso(th1, bl1, d1), iso(thKanan, bl2, d2)]);
+                blnAcuan = bl1; thAcuan = th1;
+            }
+            if (!ranges.length) return null;
+            ranges.sort((a, b) => a[0].localeCompare(b[0]));
+            return { ranges, t0: ranges[0][0], t1: ranges[ranges.length - 1][1] };
+        }
+
+        // Semua tanggal dari satu agenda (menghormati rentang ganda, mis. 15-17, 20-21 Juli)
+        function pdfTanggalAgenda(a) {
+            const out = [];
+            const kutip = (t0, t1) => {
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(t0) || !/^\d{4}-\d{2}-\d{2}$/.test(t1)) return;
+                pdfTanggalDalamRentang(t0, t1).forEach(t => out.push(t));
+            };
+            if (a && a.ranges && a.ranges.length) a.ranges.forEach(r => kutip(r[0], r[1]));
+            else if (a) kutip(a.t0, a.t1);
+            return out;
+        }
+
+        // Tabel dua kolom Tanggal | Kegiatan (kolom Tanggal di KIRI).
+        // Tabel bernomor "No. | Kegiatan | Tanggal" (tanggal di kanan) dilewati karena
+        // isinya sama dengan tabel KETERANGAN.
+        function pdfAgendaKeterangan(baris) {
+            const agenda = [];
+            let dalam = false, cur = null;
+            const KAKI = /^(Dokumen ini|KEPALA DINAS|Ditandatangan|Tembusan|Demikian|NB\b)/i;
+            baris.forEach(l => {
+                const its = l.items.slice().sort((a, b) => a.x - b.x);
+                const tgl = its.find(i => /^Tanggal$/i.test(i.s));
+                const keg = its.find(i => /^Kegiatan$/i.test(i.s));
+                if (tgl && keg) {
+                    dalam = tgl.x < keg.x;      // hanya bila kolom tanggal di kiri
+                    cur = null;
+                    return;
+                }
+                if (!dalam) return;
+                const teksBaris = l.text.replace(/\s+/g, ' ').trim();
+                if (KAKI.test(teksBaris)) { dalam = false; cur = null; return; }
+                // Pemisah kolom dicari dari TOKEN-nya, bukan dari posisi judul kolom:
+                // judul "Tanggal" ada di x=138 sedangkan teks tanggal melebar sampai x=258
+                // (mis. "30 November - 11 Desember 2026"), sehingga batas tetap membuat
+                // tahun "2026" terlempar ke kolom Kegiatan dan rentangnya gagal diurai.
+                let nKiri = 0;
+                while (nKiri < its.length && pdfTokenTanggal(String(its[nKiri].s || '').trim())) nKiri++;
+                const kiri = its.slice(0, nKiri).map(i => String(i.s || '').trim()).filter(Boolean);
+                const kanan = its.slice(nKiri).map(i => String(i.s || '').trim()).filter(Boolean);
+                const ket = kanan.join(' ').replace(/\s+/g, ' ').trim();
+                // Tahun yang terpotong ke baris berikutnya ("28 Desember 2026 - 8 Januari"
+                // lalu "2027"): lanjutkan rentang, jangan dianggap agenda baru.
+                if (kiri.length === 1 && /^\d{4}$/.test(kiri[0])) {
+                    if (cur) {
+                        cur.rentang = (cur.rentang + ' ' + kiri[0]).replace(/\s+/g, ' ').trim();
+                        if (ket) cur.ket = (cur.ket + ' ' + ket).replace(/\s+/g, ' ').trim();
+                    }
+                    return;
+                }
+                if (!kiri.length) {
+                    if (cur && ket) cur.ket = (cur.ket + ' ' + ket).replace(/\s+/g, ' ').trim();
+                    return;
+                }
+                const rentang = kiri.join(' ').replace(/\s+/g, ' ').trim();
+                const r = pdfRentang(rentang);
+                if (!r) { cur = null; return; }
+                cur = { no: 0, rentang, t0: r.t0, t1: r.t1, ranges: r.ranges, ket: ket || rentang };
+                cur.jenis = pdfTipeAgenda(cur.ket);
+                agenda.push(cur);
+            });
+            return agenda;
+        }
+
+        // Lengkapi agenda: nomor urut dan semester (ditentukan dari tanggal relatif
+        // terhadap "Hari pertama masuk sekolah")
+        function pdfAgendaLengkap(baris) {
+            const agenda = pdfAgendaKeterangan(baris);
+            if (!agenda.length) return agenda;
+            const mulai = agenda.find(a => /Hari pertama masuk sekolah/i.test(a.ket));
+            const thAwal = Number(String(mulai ? mulai.t0 : agenda[0].t0).slice(0, 4)) || new Date().getFullYear();
+            agenda.forEach(a => {
+                const th = Number(String(a.t0).slice(0, 4));
+                const bl = Number(String(a.t0).slice(5, 7));
+                if (th < thAwal) a.sem = '1';
+                else if (th === thAwal) a.sem = bl >= 7 ? '1' : '2';
+                else a.sem = bl <= 6 ? '2' : '1';
+            });
+            ['1', '2'].forEach(sem => {
+                let no = 0;
+                agenda.filter(a => a.sem === sem).forEach(a => { a.no = ++no; });
+            });
+            return agenda;
+        }
+
+        // Kunci pembanding nama kelas: "Kelas 7-A", "7.A", "VII A" -> "7a"
+        function pdfKunciKelas(label) {
+            let t = String(label || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+            t = t.replace(/^KELAS/, '').replace(/^IX/, '9').replace(/^VIII/, '8').replace(/^VII/, '7');
+            return t.toLowerCase();
+        }
+
+        // Jadwal bergaya kolom kelas: baris HARI | JAM KE | WAKTU | 7.A .. 9.G
+        // Isi sel = kode guru (mis. "10" atau "17,1" = kode 17 penugasan ke-1)
+        function pdfGridKolom(items, baris) {
+            const hasil = { grid: {}, guru: {}, judul: '', catatan: [], hari: [] };
+
+            // 2. Kolom kelas dari baris kepala ("7." + "A" atau "7.A")
+            const kepala = [];
+            baris.forEach(l => {
+                const kol = [];
+                const its = l.items.slice().sort((a, b) => a.x - b.x);
+                for (let i = 0; i < its.length; i++) {
+                    const s = String(its[i].s || '').trim();
+                    if (its[i].x < 60) continue;
+                    let m = s.match(/^(\d)\s*\.\s*([A-G])$/);
+                    if (m) { kol.push({ label: m[1] + '.' + m[2], x: its[i].x }); continue; }
+                    m = s.match(/^(\d)\.$/);
+                    const nx = its[i + 1];
+                    if (m && nx && /^[A-G]$/.test(String(nx.s || '').trim()) && Math.abs(nx.x - its[i].x) < 14) {
+                        kol.push({ label: m[1] + '.' + String(nx.s).trim(), x: its[i].x });
+                    }
+                }
+                if (kol.length >= 3) { kol.sort((a, b) => a.x - b.x); kepala.push({ p: l.p, y: l.y, kol }); }
+            });
+            // Keterangan dokumen (judul + catatan) dihitung lebih dulu agar dokumen kalender
+            // yang tidak punya grid jadwal tetap menghasilkan keterangan.
+            const judul = [];
+            baris.forEach(l => {
+                const t = l.text.replace(/\s+/g, ' ').trim();
+                if (t.length > 70) return;
+                if (/^(Kalender\s+Pendidikan|JADWAL\s+PELAJARAN|TAHUN\s+PELAJARAN)/i.test(t)
+                    || /(Tahun\s+Ajaran|TAHUN\s+PELAJARAN|SEMESTER)\s*[-\s]?\s*\d{0,4}\s*\/?\s*\d{4}/i.test(t)) {
+                    if (judul.indexOf(t) < 0) judul.push(t);
+                }
+            });
+            hasil.judul = judul.slice(0, 3).join(' • ');
+            // Catatan (NB) diambil dari token, bukan baris: baris PDF sering bercampur
+            // dengan baris jadwal sehingga x0 baris tidak lagi menandai kolom catatan.
+            const itNB = items.find(it => /^NB$/i.test(String(it.s || '').trim()) && it.x >= 380);
+            if (itNB) {
+                const kumpul = {};
+                items.filter(it => it.p === itNB.p && it.y >= itNB.y && it.x >= 388 && it.y <= itNB.y + 60)
+                    .forEach(it => { const k = Math.round(it.y / 3); (kumpul[k] = kumpul[k] || []).push(it); });
+                const kunci = Object.keys(kumpul).map(Number).sort((a, b) => a - b);
+                for (let ki = 0; ki < kunci.length; ki++) {
+                    let t = kumpul[kunci[ki]].sort((a, b) => a.x - b.x).map(i => String(i.s).trim()).join(' ').replace(/\s+/g, ' ').trim();
+                    t = t.replace(/^(\d+\s+)+/, '').trim();          // nomor tabel sebelah
+                    if (/^(JADWAL PENDAMPING|Klangenan|Kepala Sekolah|NIP\.?\s*\d)/i.test(t)) break;
+                    if (!t || !/[A-Za-z]/.test(t)) continue;          // baris nomor saja
+                    hasil.catatan.push(t);
+                }
+            }
+            if (!kepala.length) return hasil;
+
+            // 1. Daftar kode guru (kolom NO | NAMA GURU | MATA PELAJARAN | WK)
+            baris.forEach(l => {
+                const its = l.items.slice().sort((a, b) => a.x - b.x);
+                const no = its.find(i => i.x >= 386 && i.x <= 406 && /^\d{1,2}$/.test(String(i.s || '').trim()));
+                if (!no) return;
+                const kode = String(no.s).trim();
+                if (hasil.guru[kode]) return;
+                const nama = its.filter(i => i.x > 406 && i.x < 497).map(i => String(i.s).trim()).join(' ').trim();
+                if (!nama) return;
+                const mapel = its.filter(i => i.x >= 497 && i.x < 546).map(i => String(i.s).trim()).join(' ').trim();
+                const wk = its.filter(i => i.x >= 546).map(i => String(i.s).trim()).join(' ').trim();
+                hasil.guru[kode] = { nama: nama.replace(/\s+/g, ' '), mapel: mapel.replace(/\s+/g, ' '), wk: wk.replace(/\s+/g, ' ') };
+            });
+
+            // 3. Label hari (kolom paling kiri). Bila ada blok tanpa label, urutannya dilanjutkan.
+            const labelHari = [];
+            items.forEach(it => {
+                const s = String(it.s || '').trim().toUpperCase();
+                if (/^(SENIN|SELASA|RABU|KAMIS|JUMAT|SABTU)$/.test(s) && it.x < 40) {
+                    labelHari.push({ p: it.p, y: it.y, hari: s.charAt(0) + s.slice(1).toLowerCase() });
+                }
+            });
+            let kursor = -1;
+            kepala.forEach((kp, ki) => {
+                const bawah = (kepala[ki + 1] && kepala[ki + 1].p === kp.p) ? kepala[ki + 1].y : Infinity;
+                const lbl = labelHari.find(h => h.p === kp.p && h.y >= kp.y && h.y < bawah);
+                let hari;
+                if (lbl) { hari = lbl.hari; kursor = ALOK_HARI.indexOf(hari); }
+                else { kursor = (kursor + 1) % ALOK_HARI.length; hari = ALOK_HARI[kursor]; }
+                if (ALOK_HARI.indexOf(hari) < 0) return;
+                if (hasil.hari.indexOf(hari) < 0) hasil.hari.push(hari);
+
+                // 4. Baris jam: token angka di kolom kiri (x 30..48)
+                const jangkar = items.filter(it => it.p === kp.p && it.y > kp.y && it.y < bawah
+                    && it.x >= 30 && it.x < 48 && /^\d{1,2}$/.test(String(it.s || '').trim()))
+                    .sort((a, b) => a.y - b.y);
+                jangkar.forEach(anc => {
+                    const jam = Number(String(anc.s).trim());
+                    kp.kol.forEach(k => {
+                        const sel = items.filter(it => it.p === kp.p && Math.abs(it.y - anc.y) <= 5
+                            && Math.abs(it.x - k.x) <= 9 && String(it.s || '').trim());
+                        if (!sel.length) return;
+                        const teks = sel.sort((a, b) => a.x - b.x).map(i => String(i.s).trim()).join('');
+                        const mm = teks.match(/^(\d{1,2})(?:,(\d))?$/);
+                        if (!mm) return;
+                        const kode = mm[1], sub = mm[2] || '';
+                        const g = hasil.guru[kode];
+                        let mapel = g ? g.mapel : '';
+                        if (sub && mapel) {
+                            const bagian = mapel.split(/\s+(?=\d\.)/);
+                            const pilih = bagian.find(x => x.indexOf(sub + '.') === 0);
+                            if (pilih) mapel = pilih.replace(/\./g, '. ').replace(/\s+/g, ' ').trim();
+                        }
+                        const kel = k.label;
+                        hasil.grid[kel] = hasil.grid[kel] || {};
+                        hasil.grid[kel][hari] = hasil.grid[kel][hari] || [];
+                        if (hasil.grid[kel][hari].some(c => c.jam === jam)) return;
+                        hasil.grid[kel][hari].push({ jam, kode, sub, mapel, teks });
+                    });
+                });
+            });
+
+            return hasil;
+        }
+
+        // Pembaca gabungan: format lama (dipakai sebelumnya) + format kolom/tabel
+        function pdfBacaAlokasi(items) {
+            const bersih = pdfItemBersih(items);
+            const baris = pdfKelompokBaris(bersih);
+            const lama = pdfAgendaRekap(baris);
+            const agendaBaru = pdfAgendaLengkap(baris);
+            const kol = pdfGridKolom(bersih, baris);
+            const gridLama = pdfGridJadwal(baris);
+            const guruLama = pdfGuruDaftar(bersih);
+            const agenda = lama.agenda.length ? lama.agenda : agendaBaru;
+            const grid = Object.keys(gridLama).length ? gridLama : kol.grid;
+            const guru = Object.assign({}, kol.guru, guruLama);
+            return {
+                agenda, rekap: lama.rekap || [], grid, guru,
+                judul: kol.judul || '', catatan: kol.catatan || [],
+                jumlahKelas: Object.keys(grid).length,
+                jumlahGuru: Object.keys(guru).length
+            };
         }
 
         function pdfTanggalDalamRentang(t0, t1) {
@@ -4798,7 +5115,7 @@ function pdfJadwalGuru(grid, kode) {
         // Rekap libur per bulan dari agenda (jenis libur) + tanggal tambahan, dibandingkan rekap resmi
         function konfirmasiRekapCek(k) {
             const liburSet = new Set();
-            k.agenda.filter(a => a.jenis === 'libur' && a.sem === k.sem).forEach(a => pdfTanggalDalamRentang(a.t0, a.t1).forEach(t => liburSet.add(t)));
+            k.agenda.filter(a => a.jenis === 'libur' && a.sem === k.sem).forEach(a => pdfTanggalAgenda(a).forEach(t => liburSet.add(t)));
             k.tambahan.split(/[,\s]+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)).forEach(t => liburSet.add(t));
             const perBulan = {};
             liburSet.forEach(t => {
@@ -4814,7 +5131,7 @@ function pdfJadwalGuru(grid, kode) {
             const d = alokasiDataSem(sp, sem);
             const kaSem = k.agenda.filter(a => a.sem === sem);
             const liburSet = new Set();
-            kaSem.filter(a => a.jenis === 'libur').forEach(a => pdfTanggalDalamRentang(a.t0, a.t1).forEach(t => liburSet.add(t)));
+            kaSem.filter(a => a.jenis === 'libur').forEach(a => pdfTanggalAgenda(a).forEach(t => liburSet.add(t)));
             k.tambahan.split(/[,\s]+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)).forEach(t => liburSet.add(t));
             d.libur = Array.from(liburSet).sort().map(t => {
                 const row = kaSem.find(a => a.jenis === 'libur' && t >= a.t0 && t <= a.t1);
@@ -4824,17 +5141,22 @@ function pdfJadwalGuru(grid, kode) {
             d.agendaJenis = kaSem.map(a => ({ tgl0: a.t0, tgl1: a.t1, ket: a.ket, jenis: a.jenis }));
             const cari = (re) => kaSem.find(a => re.test(a.ket));
             const mulai = cari(/Hari pertama masuk sekolah/i);
-            const akhir = sem === '1' ? cari(/Pembagian rapor semester 1/i) : cari(/Prakiraan pembagian rapor semester 2/i);
+            const akhir = sem === '1' ? cari(/pembagian rapor semester 1/i) : cari(/pembagian rapor semester 2/i);
             if (mulai) d.mulai = mulai.t0;
             if (akhir) d.selesai = akhir.t1;
             const aktifKode = konfirmasiKodeAktif(k);
             const semuaBI = ['10', '11', '12', '17', '19'];
             const peringatan = [];
+            // Nama kelas pada PDF (mis. "7.A") dan nama rombel aplikasi (mis. "Kelas 7-A")
+            // berbeda penulisan; keduanya disamakan lewat kunci "7a".
+            const petaGrid = {};
+            Object.keys(sumberGrid || {}).forEach(kel => { petaGrid[pdfKunciKelas(kel)] = sumberGrid[kel]; });
             Object.values(sp.rombels || {}).forEach(rb => {
                 const rk = alokasiRbKey(rb.label);
                 const hari = {};
+                const gridRb = petaGrid[pdfKunciKelas(rb.label)] || {};
                 ALOK_HARI.forEach(h => {
-                    const sel = (sumberGrid[rb.label] && sumberGrid[rb.label][h]) || [];
+                    const sel = gridRb[h] || [];
                     const saya = sel.filter(c => aktifKode.includes(String(c.kode)));
                     const lain = sel.filter(c => !aktifKode.includes(String(c.kode)) && semuaBI.includes(String(c.kode)));
                     const lainKelompok = {};
@@ -4848,8 +5170,10 @@ function pdfJadwalGuru(grid, kode) {
                 d.rombel = d.rombel || {};
                 d.rombel[rk] = { hari, dariPdf: true };
             });
-            const stsRow = kaSem.find(a => /Asesmen Sumatif Tengah Semester/i.test(a.ket));
-            const sasRow = sem === '1' ? kaSem.find(a => /Asesmen Akhir Semester/i.test(a.ket)) : kaSem.find(a => /Asesmen Sumatif Akhir Tahun/i.test(a.ket));
+            const stsRow = kaSem.find(a => /asesmen\s+(sumatif\s+)?tengah\s+semester/i.test(a.ket));
+            const sasRow = sem === '1'
+                ? kaSem.find(a => /asesmen\s+(sumatif\s+)?akhir\s+semester/i.test(a.ket))
+                : kaSem.find(a => /asesmen\s+(sumatif\s+)?akhir\s+tahun/i.test(a.ket));
             d.asesmen = {};
             if (stsRow) d.asesmen.sts = stsRow.t0;
             if (sasRow) d.asesmen.sas = sasRow.t0;
@@ -4954,6 +5278,20 @@ function pdfJadwalGuru(grid, kode) {
                 const rb = Object.values(sp.rombels || {}).find(r => r.label === kel);
                 return `<tr class="${rb ? 'bg-indigo-50/60' : ''}"><td class="font-bold text-xs">${escEd(kel)}${rb ? ' ✓' : ''}</td>${hariLabel.map(h => `<td class="text-center text-xs">${cell(h)}</td>`).join('')}</tr>`;
             }).join('');
+            // Keterangan hasil baca PDF: judul dokumen, ringkasan, catatan PDF, daftar kode guru
+            const kGuru = Object.keys(k.guru || {}).sort((a, b) => Number(a) - Number(b));
+            const ketPdf = `
+                <div class="border border-slate-200 rounded-xl p-3 bg-slate-50 space-y-2">
+                    <p class="text-xs font-extrabold text-navy uppercase">0. Keterangan hasil baca PDF</p>
+                    ${k.judul ? `<p class="text-xs font-bold text-slate-800">${escEd(k.judul)}</p>` : ''}
+                    <p class="text-[11px] text-slate-600">Terbaca: <b>${k.agenda.length}</b> agenda kalender • <b>${Object.keys(k.grid).length}</b> kelas pada grid jadwal • <b>${kGuru.length}</b> kode guru${(k.catatan || []).length ? ` • <b>${k.catatan.length}</b> catatan` : ''}.</p>
+                    ${(k.catatan || []).length ? `<ul class="text-[11px] text-slate-700 list-disc pl-4 space-y-0.5">${k.catatan.map(x => `<li>${escEd(x)}</li>`).join('')}</ul>` : ''}
+                    ${kGuru.length ? `<details class="text-[11px]"><summary class="font-bold cursor-pointer text-navy">Daftar kode guru (${kGuru.length})</summary>
+                        <div class="max-h-40 overflow-y-auto border border-slate-200 rounded-lg mt-1 bg-white">
+                        <table class="doc-table text-[11px]"><thead><tr><th>Kode</th><th>Nama guru</th><th>Mapel</th><th>WK</th></tr></thead><tbody>
+                        ${kGuru.map(kd => { const g = k.guru[kd] || {}; return `<tr><td class="text-center font-bold">${escEd(kd)}</td><td>${escEd(g.nama || '')}</td><td>${escEd(g.mapel || '')}</td><td class="text-center">${escEd(g.wk || '')}</td></tr>`; }).join('')}
+                        </tbody></table></div></details>` : ''}
+                </div>`;
             const sudahAda = state.alokasiKonfirmasi.sem;
             return `
                 <div class="bg-white border-2 border-indigo-300 rounded-2xl p-4 space-y-4" id="konfirmasi-pdf">
@@ -4985,6 +5323,7 @@ function pdfJadwalGuru(grid, kode) {
                             ${window.efnPdfUrl ? `<iframe src="${window.efnPdfUrl}" title="PDF" class="w-full h-[560px] rounded-lg border border-slate-200"></iframe>` : '<p class="text-xs text-slate-500">Pratinjau tidak tersedia setelah halaman dimuat ulang.</p>'}
                         </div>
                         <div class="xl:col-span-3 space-y-4">
+                            <div>${ketPdf}</div>
                             <div>
                                 <p class="text-xs font-extrabold text-navy mb-1">1. Agenda kalender (semester ${k.sem}) — ubah jenis bila perlu</p>
                                 <div class="max-h-64 overflow-y-auto border border-slate-200 rounded-lg">
@@ -8798,6 +9137,14 @@ function pdfJadwalGuru(grid, kode) {
                         + '. Lewat Supabase: ' + (repSb.viaSupabase || 0) + ', cadangan Apps Script: ' + (repSb.viaAppsScript || 0) + '.');
                     add('Supabase: realtime', repSb.kanal === 'SUBSCRIBED', 'Status kanal: ' + (repSb.kanal || 'belum')
                         + '. Realtime menyala setelah login guru atau siswa; bila gagal, penarikan berkala tetap jalan.');
+                    // Daftar objek skema: pesan "skema belum dijalankan" jadi jelas objek mana yang kurang.
+                    let repSkema = null;
+                    try { if (typeof window.efnCekSkema === 'function') repSkema = await window.efnCekSkema(); } catch (e) { repSkema = null; }
+                    if (repSkema && !repSkema.pesan) {
+                        add('Supabase: objek skema', !!repSkema.lengkap, repSkema.lengkap
+                            ? 'Semua objek ada: ' + Object.keys(repSkema.objek).join(', ') + '.'
+                            : 'Belum ada: ' + repSkema.kurang.join(', ') + '. Jalankan supabase/01_skema.sql di Supabase > SQL Editor, lalu muat ulang halaman ini.');
+                    }
                 } else {
                     add('Supabase: koneksi', false, 'Pemeriksaan tidak tersedia (supabase-adapter.js tidak termuat).');
                 }

@@ -1,0 +1,375 @@
+-- ============================================================
+-- EFN x SUPABASE - SKEMA DATABASE (jalankan SEKALI)
+-- ------------------------------------------------------------
+-- Lencana "Supabase: Skema belum dijalankan" berarti database proyek
+-- masih kosong. Ini cara mengisinya:
+--   1. Buka https://supabase.com/dashboard  >  pilih proyek Anda
+--   2. Menu SQL Editor  >  New query
+--   3. Salin SELURUH isi berkas ini (dari baris ini sampai baris terakhir)
+--   4. Klik Run, tunggu sampai muncul "Success. No rows returned"
+--   5. Muat ulang situs aplikasi. Lencana berubah menjadi "Supabase Terhubung"
+-- ------------------------------------------------------------
+-- Aman dijalankan berulang: semua perintah memakai "if not exists",
+-- "create or replace", dan "drop policy if exists". Data yang sudah ada
+-- tidak terhapus. Berkas ini tidak memuat kunci rahasia apa pun.
+-- Periksa hasilnya di Admin > Cek Status Sistem, atau di konsol peramban:
+--   await efnCekSkema()
+-- ============================================================
+
+-- EFN x Supabase — TAHAP 1: data kelas & siswa (hasil ujian, nilai, Premium) cepat + realtime.
+-- Jalankan sekali di Supabase: SQL Editor > New query > tempel seluruh isi file ini > Run.
+
+create table if not exists public.kelas (
+  class_code text primary key,
+  owner_email text not null,
+  rombel_id text not null,
+  grade text,
+  label text,
+  snapshot jsonb not null default '{}'::jsonb,   -- data kelas yang dilihat siswa (kurikulum, ujian, premium, KKTP, dst.)
+  updated_at timestamptz not null default now()
+);
+create table if not exists public.siswa (
+  class_code text not null references public.kelas(class_code) on delete cascade,
+  sid text not null,
+  name_norm text not null,
+  pin text not null default '',
+  data jsonb not null,
+  updated_at timestamptz not null default now(),
+  primary key (class_code, sid)
+);
+create table if not exists public.gagal_masuk (
+  class_code text, name_norm text, n int not null default 0, sejak timestamptz not null default now(),
+  primary key (class_code, name_norm)
+);
+create table if not exists public.kelas_revisi (
+  class_code text primary key,
+  rev bigint not null default 0,
+  updated_at timestamptz not null default now()
+);
+create index if not exists siswa_updated on public.siswa (class_code, updated_at);
+create index if not exists kelas_owner on public.kelas (owner_email);
+
+-- Keamanan: tabel tertutup. Guru hanya boleh MEMBACA miliknya (untuk Realtime); semua tulis lewat fungsi di bawah.
+alter table public.kelas enable row level security;
+alter table public.siswa enable row level security;
+alter table public.gagal_masuk enable row level security;
+revoke all on public.kelas, public.siswa, public.gagal_masuk from anon, authenticated;
+-- kelas_revisi hanya berisi nomor revisi (bukan data siswa): boleh dibaca anon agar
+-- peramban siswa dapat mendengarkan perubahan lewat Realtime. Tidak ada data pribadi di sini.
+grant select on public.kelas_revisi to anon, authenticated;
+alter table public.kelas_revisi enable row level security;
+drop policy if exists baca_revisi on public.kelas_revisi;
+create policy baca_revisi on public.kelas_revisi for select to anon, authenticated using (true);
+grant select on public.kelas, public.siswa to authenticated;
+drop policy if exists guru_baca_kelas on public.kelas;
+create policy guru_baca_kelas on public.kelas for select to authenticated using (owner_email = lower(coalesce(auth.jwt() ->> 'email', '')));
+drop policy if exists guru_baca_siswa on public.siswa;
+create policy guru_baca_siswa on public.siswa for select to authenticated using (exists (select 1 from public.kelas k where k.class_code = siswa.class_code and k.owner_email = lower(coalesce(auth.jwt() ->> 'email', ''))));
+
+-- ===== Utilitas =====
+create or replace function public.norm_nama(t text) returns text language sql immutable as
+$$ select regexp_replace(lower(trim(coalesce(t, ''))), '\s+', ' ', 'g') $$;
+
+-- Jarak edit (Levenshtein) tanpa ekstensi. Ekstensi fuzzystrmatch bisa mendarat di skema
+-- "extensions" di Supabase, sehingga levenshtein() tidak terlihat oleh fungsi yang memakai
+-- search_path = public. Versi sendiri di skema public menghilangkan ketergantungan itu.
+create or replace function public.jarak_nama(a text, b text) returns int language plpgsql immutable as $$
+declare
+  la int := length(coalesce(a, '')); lb int := length(coalesce(b, ''));
+  prev int[]; cur int[]; i int; j int; c int;
+begin
+  if coalesce(a, '') = coalesce(b, '') then return 0; end if;
+  if la = 0 then return lb; end if;
+  if lb = 0 then return la; end if;
+  prev := array(select generate_series(0, lb));
+  for i in 1..la loop
+    cur := array[i];
+    for j in 1..lb loop
+      c := case when substr(a, i, 1) = substr(b, j, 1) then 0 else 1 end;
+      cur := cur || least(cur[j] + 1, prev[j + 1] + 1, prev[j] + c);
+    end loop;
+    prev := cur;
+  end loop;
+  return prev[lb + 1];
+end $$;
+
+-- Cap waktu (_ts) dari perangkat yang jamnya maju dipangkas ke waktu server + 2 menit.
+-- Tanpa ini, satu perangkat dengan jam maju mengunci data: suntingan berikutnya selalu kalah.
+create or replace function public.pangkas_ts(p jsonb) returns jsonb language plpgsql stable as $$
+declare sekarang bigint := (extract(epoch from now()) * 1000)::bigint; batas bigint := sekarang + 120000; t jsonb; k text; v numeric;
+begin
+  if p is null or jsonb_typeof(p) <> 'object' then return p; end if;
+  t := coalesce(p->'_ts','{}'::jsonb);
+  if jsonb_typeof(t) <> 'object' then return p; end if;
+  for k in select jsonb_object_keys(t) loop
+    if (t->>k) ~ '^[0-9]+([.][0-9]+)?$' then
+      v := (t->>k)::numeric;
+      -- Dipangkas ke sekarang (waktu server), bukan ke batas: nilai yang tersisa
+      -- sampai 2 menit di depan akan mengalahkan suntingan sah berikutnya.
+      if v > batas then t := t || jsonb_build_object(k, sekarang); end if;
+    end if;
+  end loop;
+  return p || jsonb_build_object('_ts', t);
+end $$;
+
+-- Gabung data siswa: sama persis dengan mergeStudent_ di Apps Script (cap waktu _ts per kolom, terbaru menang)
+create or replace function public.merge_siswa(s jsonb, i jsonb, dari_siswa boolean) returns jsonb language plpgsql stable as $$
+declare
+  o jsonb; sts jsonb := coalesce(s->'_ts','{}'::jsonb); its jsonb := coalesce(i->'_ts','{}'::jsonb);
+  skalar text[] := array['sts1','sas1','sts2','sas2','remedial1','remedial2','katrol1','katrol2','wa'];
+  peta text[] := array['scores','examResults','examViolations','lkpdSubmissions','interaktif'];
+  k text; mk text; a bigint; b bigint; sm jsonb; im jsonb; res jsonb; pth text; ada_s boolean; ada_i boolean; ts jsonb; pp jsonb; cc jsonb;
+begin
+  -- pangkas dulu cap waktu masa depan dari kedua sisi sebelum dibandingkan
+  s := public.pangkas_ts(s); i := public.pangkas_ts(i);
+  sts := coalesce(s->'_ts','{}'::jsonb); its := coalesce(i->'_ts','{}'::jsonb);
+  o := case when dari_siswa then s else s || i end;
+  foreach k in array skalar loop
+    a := coalesce((sts->>k)::numeric,0)::bigint; b := coalesce((its->>k)::numeric,0)::bigint;
+    if b > a then
+      o := case when i ? k then o || jsonb_build_object(k, i->k) else o - k end;
+    elsif a > b then
+      o := case when s ? k then o || jsonb_build_object(k, s->k) else o - k end;
+    elsif dari_siswa then
+      o := case when s ? k then o || jsonb_build_object(k, s->k) when i ? k then o || jsonb_build_object(k, i->k) else o - k end;
+    else
+      o := case when i ? k then o || jsonb_build_object(k, i->k) when s ? k then o || jsonb_build_object(k, s->k) else o - k end;
+    end if;
+  end loop;
+  foreach mk in array peta loop
+    sm := coalesce(s->mk,'{}'::jsonb); im := coalesce(i->mk,'{}'::jsonb); res := '{}'::jsonb;
+    for k in select jsonb_object_keys(sm) union select jsonb_object_keys(im) loop
+      pth := mk || '.' || k; ada_s := sm ? k; ada_i := im ? k;
+      if not ada_i then res := res || jsonb_build_object(k, sm->k);
+      elsif not ada_s then res := res || jsonb_build_object(k, im->k);
+      else
+        a := coalesce((sts->>pth)::numeric,0)::bigint; b := coalesce((its->>pth)::numeric,0)::bigint;
+        if b > a then res := res || jsonb_build_object(k, im->k);
+        elsif a > b then res := res || jsonb_build_object(k, sm->k);
+        elsif dari_siswa then res := res || jsonb_build_object(k, sm->k);
+        else res := res || jsonb_build_object(k, im->k); end if;
+      end if;
+    end loop;
+    o := o || jsonb_build_object(mk, res);
+  end loop;
+  if jsonb_typeof(i->'completedChapters') = 'array' or jsonb_typeof(s->'completedChapters') = 'array' then
+    select coalesce(jsonb_agg(distinct x), '[]'::jsonb) into cc from (
+      select jsonb_array_elements(case when jsonb_typeof(s->'completedChapters')='array' then s->'completedChapters' else '[]'::jsonb end) x
+      union select jsonb_array_elements(case when jsonb_typeof(i->'completedChapters')='array' then i->'completedChapters' else '[]'::jsonb end)) q;
+    o := o || jsonb_build_object('completedChapters', cc);
+  end if;
+  if not dari_siswa then
+    pp := public.pilih_pesanan(s->'premiumPesanan', i->'premiumPesanan');
+    if pp is not null and pp <> 'null'::jsonb then o := o || jsonb_build_object('premiumPesanan', pp); end if;
+    if (s ? 'premium') or (i ? 'premium') then o := o || jsonb_build_object('premium', public.gabung_premium(s->'premium', i->'premium')); end if;
+  end if;
+  ts := sts;
+  for k in select jsonb_object_keys(its) loop
+    ts := ts || jsonb_build_object(k, greatest(coalesce((ts->>k)::numeric,0), coalesce((its->>k)::numeric,0)));
+  end loop;
+  return public.pangkas_ts(o || jsonb_build_object('_ts', ts));
+end $$;
+
+create or replace function public.pilih_pesanan(a jsonb, b jsonb) returns jsonb language plpgsql immutable as $$
+declare ra int; rb int;
+begin
+  if a is null or a = 'null'::jsonb then return b; end if;
+  if b is null or b = 'null'::jsonb then return a; end if;
+  ra := case a->>'status' when 'MENUNGGU' then 0 else 1 end; rb := case b->>'status' when 'MENUNGGU' then 0 else 1 end;
+  if a->>'code' = b->>'code' then return case when rb >= ra then b else a end; end if;
+  return case when coalesce((b->>'tgl')::numeric,0) >= coalesce((a->>'tgl')::numeric,0) then b else a end;
+end $$;
+
+create or replace function public.gabung_premium(a jsonb, b jsonb) returns jsonb language plpgsql immutable as $$
+declare o jsonb := coalesce(a,'{}'::jsonb); k text;
+begin
+  for k in select jsonb_object_keys(coalesce(b,'{}'::jsonb)) loop
+    if not (o ? k) or coalesce((b->k->>'tgl')::numeric,0) >= coalesce((o->k->>'tgl')::numeric,0) then o := o || jsonb_build_object(k, b->k); end if;
+  end loop;
+  return o;
+end $$;
+
+-- Pengaturan Premium: yang terbaru menang; salinan kosong/lama tidak menimpa yang terisi
+create or replace function public.pilih_pengaturan_premium(a jsonb, b jsonb) returns jsonb language plpgsql immutable as $$
+declare ka boolean; kb boolean; ta numeric; tb numeric;
+begin
+  if a is null or a = 'null'::jsonb then return b; end if;
+  if b is null or b = 'null'::jsonb then return a; end if;
+  ka := coalesce(trim(a->>'info'),'')||coalesce(trim(a->>'harga'),'')||coalesce(trim(a->>'akses'),'')||coalesce(trim(a->>'wa'),'')||coalesce(trim(a->>'qris'),'') = '';
+  kb := coalesce(trim(b->>'info'),'')||coalesce(trim(b->>'harga'),'')||coalesce(trim(b->>'akses'),'')||coalesce(trim(b->>'wa'),'')||coalesce(trim(b->>'qris'),'') = '';
+  ta := coalesce((a->>'at')::numeric,0); tb := coalesce((b->>'at')::numeric,0);
+  if ka and not kb then return b; end if;
+  if kb and not ka and not (tb > ta) then return a; end if;
+  return case when tb >= ta then b else a end;
+end $$;
+
+-- Premium otomatis (aturan sama dengan portal guru): STS & ASAS terisi, Tuntas, kehadiran cukup
+create or replace function public.premium_otomatis(p_code text, p_sid text) returns void language plpgsql as $$
+declare
+  k public.kelas; r public.siswa; sn jsonb; cfg jsonb; sem text; kktp numeric; key text; tps jsonb; n int; avg numeric;
+  sts numeric; sas numeric; base numeric; rem numeric; kat numeric; akhir numeric; hadir int; i int; d jsonb;
+begin
+  select * into k from public.kelas where class_code = p_code; if not found then return; end if;
+  select * into r from public.siswa where class_code = p_code and sid = p_sid; if not found then return; end if;
+  sn := k.snapshot; d := r.data;
+  cfg := jsonb_build_object('minHadir',90,'otomatis',true,'premiumRemedial',true) || coalesce(sn->'premium','{}'::jsonb);
+  if (cfg->>'otomatis') = 'false' then return; end if;
+  sem := case when sn->>'activeSemester' = '2' then '2' else '1' end;
+  kktp := case when coalesce(sn->>'kktp','') ~ '^[0-9.]+$' then least(100, greatest(0, (sn->>'kktp')::numeric)) else 75 end;
+  key := coalesce(sn->'profile'->>'tahunAjaran','') || '|' || sem;
+  if (d->'premium') ? key then return; end if;
+  select coalesce(jsonb_agg(t), '[]'::jsonb) into tps from jsonb_array_elements(coalesce(sn->'curriculum'->k.grade,'[]'::jsonb)) t where t->>'sem' = sem;
+  n := jsonb_array_length(tps); if n = 0 then return; end if;
+  sts := coalesce((d->>('sts'||sem))::numeric,0); sas := coalesce((d->>('sas'||sem))::numeric,0);
+  if not (sts > 0 and sas > 0) then return; end if;
+  select coalesce(sum(coalesce((d->'scores'->>(t->>'code'))::numeric,0)),0) / n into avg from jsonb_array_elements(tps) t;
+  base := round(avg*0.5 + sts*0.25 + sas*0.25);
+  rem := coalesce((d->>('remedial'||sem))::numeric,0); kat := coalesce((d->>('katrol'||sem))::numeric,0);
+  akhir := greatest(0, least(100, (case when rem > 0 then rem else base end) + kat));
+  if akhir < kktp then return; end if;
+  if (cfg->>'premiumRemedial') = 'false' and rem > 0 then return; end if;
+  hadir := 0; for i in 0..29 loop if coalesce(d->'att'->>i,'H') = 'H' then hadir := hadir + 1; end if; end loop;
+  if round(hadir/30.0*100) < (cfg->>'minHadir')::numeric then return; end if;
+  update public.siswa set data = data || jsonb_build_object('premium', coalesce(data->'premium','{}'::jsonb) || jsonb_build_object(key, jsonb_build_object('aktif',true,'sumber','prestasi','tgl',(extract(epoch from clock_timestamp())*1000)::bigint)),
+                    '_ts', coalesce(data->'_ts','{}'::jsonb) || jsonb_build_object('premium',(extract(epoch from clock_timestamp())*1000)::bigint)), updated_at = now()
+   where class_code = p_code and sid = p_sid;
+end $$;
+
+-- ===== GURU (wajib login Supabase Auth; hanya pemilik kelas) =====
+create or replace function public.guru_simpan(p jsonb) returns jsonb language plpgsql security definer set search_path = public as $$
+declare em text := lower(coalesce(auth.jwt() ->> 'email','')); k public.kelas; e jsonb; v_sid text; lama jsonb; baru jsonb; ubah int := 0; sidx text; pr jsonb;
+begin
+  if em = '' then raise exception 'BELUM_LOGIN'; end if;
+  select * into k from public.kelas where class_code = p->>'class_code';
+  if found and k.owner_email <> em then raise exception 'BUKAN_PEMILIK'; end if;
+  if not found then
+    insert into public.kelas(class_code, owner_email, rombel_id, grade, label, snapshot) values (p->>'class_code', em, p->>'rombel_id', p->>'grade', p->>'label', coalesce(p->'snapshot','{}'::jsonb));
+  else
+    pr := public.pilih_pengaturan_premium(k.snapshot->'premium', p->'snapshot'->'premium');
+    update public.kelas set rombel_id = p->>'rombel_id', grade = p->>'grade', label = p->>'label',
+      snapshot = k.snapshot || coalesce(p->'snapshot','{}'::jsonb) || case when pr is null then '{}'::jsonb else jsonb_build_object('premium', pr) end,
+      updated_at = now() where class_code = k.class_code;
+  end if;
+  for e in select * from jsonb_array_elements(coalesce(p->'siswa','[]'::jsonb)) loop
+    v_sid := e->>'id';
+    select data into lama from public.siswa t where t.class_code = p->>'class_code' and t.sid = v_sid;
+    if lama is null then
+      insert into public.siswa(class_code,sid,name_norm,pin,data) values (p->>'class_code', v_sid, public.norm_nama(e->>'name'), coalesce(e->>'pin',''), e); ubah := ubah + 1;
+    else
+      baru := public.merge_siswa(lama, e, false);
+      if baru is distinct from lama then
+        update public.siswa set data = baru, name_norm = public.norm_nama(baru->>'name'), pin = coalesce(baru->>'pin',''), updated_at = now() where class_code = p->>'class_code' and public.siswa.sid = v_sid; ubah := ubah + 1;
+      end if;
+    end if;
+  end loop;
+  for sidx in select jsonb_array_elements_text(coalesce(p->'hapus','[]'::jsonb)) loop
+    delete from public.siswa where class_code = p->>'class_code' and sid = sidx;
+  end loop;
+  return jsonb_build_object('ok', true, 'berubah', ubah, 'waktu', now());
+end $$;
+
+create or replace function public.guru_tarik(p_sejak timestamptz default 'epoch') returns jsonb language plpgsql security definer set search_path = public as $$
+declare em text := lower(coalesce(auth.jwt() ->> 'email',''));
+begin
+  if em = '' then raise exception 'BELUM_LOGIN'; end if;
+  return jsonb_build_object('waktu', now(),
+    'kelas', coalesce((select jsonb_agg(jsonb_build_object('class_code',class_code,'rombel_id',rombel_id,'grade',grade,'label',label,'snapshot',case when updated_at > p_sejak then snapshot else null end)) from public.kelas where owner_email = em),'[]'::jsonb),
+    'siswa', coalesce((select jsonb_agg(jsonb_build_object('class_code',s.class_code,'data',s.data)) from public.siswa s join public.kelas k using (class_code) where k.owner_email = em and s.updated_at > p_sejak),'[]'::jsonb));
+end $$;
+
+-- ===== SISWA (tanpa akun: Kode Kelas + Nama + PIN, dibatasi percobaan) =====
+create or replace function public.siswa_masuk(p_code text, p_nama text, p_pin text) returns jsonb language plpgsql security definer set search_path = public as $$
+declare k public.kelas; nn text := public.norm_nama(p_nama); g public.gagal_masuk; m public.siswa[]; n int; teman jsonb;
+begin
+  select * into k from public.kelas where class_code = upper(trim(p_code));
+  if not found then return jsonb_build_object('error','KELAS_TIDAK_ADA'); end if;
+  select * into g from public.gagal_masuk where class_code = k.class_code and name_norm = nn;
+  if found and g.n >= 8 and g.sejak > now() - interval '10 minutes' then return jsonb_build_object('error','TERLALU_BANYAK_PERCOBAAN'); end if;
+  select array_agg(s) into m from public.siswa s where s.class_code = k.class_code and s.name_norm = nn and s.pin = coalesce(p_pin,'');
+  n := coalesce(array_length(m,1),0);
+  if n = 0 and length(nn) >= 6 then
+    select array_agg(s) into m from public.siswa s where s.class_code = k.class_code and s.pin = coalesce(p_pin,'') and public.jarak_nama(s.name_norm, nn) <= 2;
+    n := coalesce(array_length(m,1),0);
+  end if;
+  if n = 1 then
+    delete from public.gagal_masuk where class_code = k.class_code and name_norm = nn;
+    select coalesce(jsonb_agg(jsonb_build_object('id',(s.data->'id'),'name',s.data->>'name')),'[]'::jsonb) into teman from public.siswa s where s.class_code = k.class_code;
+    return jsonb_build_object('ok',true,'kelas',jsonb_build_object('class_code',k.class_code,'rombel_id',k.rombel_id,'grade',k.grade,'label',k.label,'owner',k.owner_email,'snapshot',k.snapshot),'siswa',m[1].data,'teman',teman,'waktu',now());
+  end if;
+  if n > 1 then return jsonb_build_object('error','NAMA_KEMBAR'); end if;
+  insert into public.gagal_masuk(class_code,name_norm,n,sejak) values (k.class_code,nn,1,now())
+    on conflict (class_code,name_norm) do update set n = case when public.gagal_masuk.sejak < now() - interval '10 minutes' then 1 else public.gagal_masuk.n + 1 end,
+                                                   sejak = case when public.gagal_masuk.sejak < now() - interval '10 minutes' then now() else public.gagal_masuk.sejak end;
+  return jsonb_build_object('error', case when exists (select 1 from public.siswa s where s.class_code = k.class_code and s.name_norm = nn) then 'PIN_SALAH' else 'NAMA_TIDAK_ADA' end);
+end $$;
+
+create or replace function public.siswa_kirim(p_code text, p_sid text, p_pin text, p_data jsonb) returns jsonb language plpgsql security definer set search_path = public as $$
+declare r public.siswa; baru jsonb; masuk jsonb;
+begin
+  select * into r from public.siswa where class_code = upper(trim(p_code)) and sid = p_sid;
+  if not found or r.pin <> coalesce(p_pin,'') then return jsonb_build_object('error','TIDAK_COCOK'); end if;
+  masuk := p_data - 'pin' - 'premium' - 'premiumPesanan' - 'name' - 'id';
+  baru := public.merge_siswa(r.data, masuk, true);
+  if baru is distinct from r.data then update public.siswa set data = baru, updated_at = now() where class_code = r.class_code and sid = r.sid; end if;
+  perform public.premium_otomatis(r.class_code, r.sid);
+  select data into baru from public.siswa where class_code = r.class_code and sid = r.sid;
+  return jsonb_build_object('ok', true, 'siswa', baru, 'waktu', now());
+end $$;
+
+create or replace function public.siswa_tarik(p_code text, p_sid text, p_pin text, p_sejak timestamptz default 'epoch') returns jsonb language plpgsql security definer set search_path = public as $$
+declare r public.siswa; k public.kelas;
+begin
+  select * into r from public.siswa where class_code = upper(trim(p_code)) and sid = p_sid;
+  if not found or r.pin <> coalesce(p_pin,'') then return jsonb_build_object('error','TIDAK_COCOK'); end if;
+  select * into k from public.kelas where class_code = r.class_code;
+  return jsonb_build_object('ok',true,'siswa',r.data,'snapshot',case when k.updated_at > p_sejak then k.snapshot else null end,'waktu',now());
+end $$;
+
+create or replace function public.siswa_pesan_premium(p_code text, p_sid text, p_pin text, p_sem text) returns jsonb language plpgsql security definer set search_path = public as $$
+declare r public.siswa; k public.kelas; cfg jsonb; ps jsonb;
+begin
+  select * into r from public.siswa where class_code = upper(trim(p_code)) and sid = p_sid;
+  if not found or r.pin <> coalesce(p_pin,'') then return jsonb_build_object('error','TIDAK_COCOK'); end if;
+  select * into k from public.kelas where class_code = r.class_code; cfg := coalesce(k.snapshot->'premium','{}'::jsonb);
+  if coalesce(cfg->>'tampilkan','true') = 'false' or (coalesce(trim(cfg->>'info'),'') = '' and coalesce(trim(cfg->>'qris'),'') = '') then return jsonb_build_object('error','BELUM_DIBUKA'); end if;
+  if coalesce(r.data->'premium'->p_sem->>'aktif','false') = 'true' then return jsonb_build_object('error','SUDAH_PREMIUM'); end if;
+  ps := r.data->'premiumPesanan';
+  if ps is not null and ps->>'sem' = p_sem and ps->>'status' = 'MENUNGGU' then return jsonb_build_object('ok',true,'pesanan',ps); end if;
+  ps := jsonb_build_object('code','PRM-'||upper(substr(md5(random()::text),1,8)),'sem',p_sem,'status','MENUNGGU','tgl',(extract(epoch from clock_timestamp())*1000)::bigint,'harga',coalesce(cfg->>'harga',''));
+  update public.siswa set data = data || jsonb_build_object('premiumPesanan', ps), updated_at = now() where class_code = r.class_code and sid = r.sid;
+  return jsonb_build_object('ok',true,'pesanan',ps);
+end $$;
+
+revoke all on function public.guru_simpan(jsonb), public.guru_tarik(timestamptz) from public, anon;
+grant execute on function public.guru_simpan(jsonb), public.guru_tarik(timestamptz) to authenticated;
+revoke all on function public.siswa_masuk(text,text,text), public.siswa_kirim(text,text,text,jsonb), public.siswa_tarik(text,text,text,timestamptz), public.siswa_pesan_premium(text,text,text,text) from public;
+grant execute on function public.siswa_masuk(text,text,text), public.siswa_kirim(text,text,text,jsonb), public.siswa_tarik(text,text,text,timestamptz), public.siswa_pesan_premium(text,text,text,text) to anon, authenticated;
+revoke all on function public.premium_otomatis(text,text), public.merge_siswa(jsonb,jsonb,boolean) from public, anon, authenticated;
+
+-- Realtime: guru melihat hasil siswa seketika
+do $$ begin alter publication supabase_realtime add table public.siswa; exception when others then null; end $$;
+
+-- ===== Nomor revisi per kelas: pemicu Realtime =====
+-- Setiap perubahan pada kelas/siswa menaikkan nomor revisi kelas tersebut. Peramban yang
+-- mendengarkan tabel ini langsung tahu ada perubahan, lalu menarik data terbaru.
+create or replace function public.bump_revisi() returns trigger language plpgsql security definer set search_path = public as $$
+declare kode text;
+begin
+  kode := coalesce(case when tg_op = 'DELETE' then old.class_code else new.class_code end, '');
+  if kode <> '' then
+    insert into public.kelas_revisi(class_code, rev, updated_at) values (kode, 1, now())
+    on conflict (class_code) do update set rev = public.kelas_revisi.rev + 1, updated_at = now();
+  end if;
+  return null;
+end $$;
+
+drop trigger if exists trg_revisi_kelas on public.kelas;
+create trigger trg_revisi_kelas after insert or update or delete on public.kelas
+  for each row execute function public.bump_revisi();
+
+drop trigger if exists trg_revisi_siswa on public.siswa;
+create trigger trg_revisi_siswa after insert or update or delete on public.siswa
+  for each row execute function public.bump_revisi();
+
+do $$ begin alter publication supabase_realtime add table public.kelas_revisi; exception when others then null; end $$;
+do $$ begin alter publication supabase_realtime add table public.kelas; exception when others then null; end $$;

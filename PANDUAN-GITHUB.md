@@ -1,120 +1,85 @@
 # Panduan Deploy English For Nusantara ke GitHub Pages
 
-Arsip ini berisi situs statis siap saji. Semua berkas berada di **akar zip**, jadi
-begitu diekstrak, isi folder hasil ekstrak = akar situs (root repo).
+Arsip siap-upload ini berisi situs statis `English For Nusantara`:
+`index.html` (portal guru, siswa, admin), `belajar.html` (materi interaktif,
+dibuka di iframe oleh `index.html`), gambar, adapter Supabase, dan templat Excel.
 
-## Isi arsip
+## 1. Isi arsip siap-upload (tanpa kode server)
 
-| Berkas | Fungsi |
+| Berkas | Keterangan |
 |---|---|
-| `index.html` | Aplikasi utama (portal guru, siswa, admin). CSS dan JS menyatu di dalamnya. |
-| `belajar.html` | Materi belajar interaktif. Dibuka oleh `index.html` lewat iframe dan tautan. |
-| `banner.png` | Gambar pratinjau tautan (Open Graph) dan latar beranda. |
-| `og-image.jpg` | Gambar pratinjau saat tautan dibagikan di WhatsApp/media sosial. |
-| `supabase-adapter.js` | Jembatan Supabase: realtime antar perangkat + fallback ke Apps Script. |
-| `supabase-config.js` | Kunci publik sudah diisi; `url` masih kosong. Isi `url` dengan Project URL (`https://<project-ref>.supabase.co`) - kunci `sb_publishable_...` tidak memuat nama proyek. |
-| `Template_Perhitungan_Nilai.xlsx` | Templat Excel yang ditautkan dari menu rekap nilai. |
-| `PANDUAN-SUPABASE.txt` | Langkah pasang Supabase + penjelasan realtime. |
-| `.nojekyll` | Menonaktifkan pemrosesan Jekyll agar semua berkas tersaji apa adanya. |
-| `PANDUAN-GITHUB.md` | Berkas ini. |
+| `index.html` | aplikasi utama (CSS + JS inline) |
+| `belajar.html` | materi belajar interaktif |
+| `banner.png`, `og-image.jpg` | aset |
+| `supabase-adapter.js`, `supabase-config.js` | integrasi Supabase (boleh kosong = pakai Apps Script) |
+| `Template_Perhitungan_Nilai.xlsx` | templat unduhan |
+| `.nojekyll` | mematikan Jekyll agar berkas disajikan apa adanya |
+| `PANDUAN-GITHUB.md`, `PANDUAN-SUPABASE.txt`, `DEPLOY.md` | panduan |
 
-Catatan: `supabase/01_skema.sql` juga **tidak disertakan** di arsip ini. Skema itu
-hanya untuk dijalankan sekali di Supabase > SQL Editor, dan isinya (fungsi RPC,
-atau aturan RLS) akan bisa diunduh publik bila ikut diunggah ke repo. Ambil dari
-arsip `english-for-nusantara-backup-*.zip` atau dari panel berkas proyek.
+`Code.gs` (server Apps Script) dan `supabase/01_skema.sql` (skema database)
+**tidak** disertakan. Keduanya ada di arsip `...-lengkap-...zip` dan di
+workspace proyek.
 
-Catatan: `Code.gs` **tidak disertakan** di arsip ini. Itu kode server Google Apps
-Script, bukan berkas situs. Kalau diletakkan di root repo, GitHub Pages akan
-menyajikannya di `https://<user>.github.io/<repo>/Code.gs` sehingga logika server
-dan nama sumber data bisa dibaca publik. Simpan `Code.gs` hanya di Apps Script
-(ada di arsip `english-for-nusantara-backup-*.zip`).
+## 2. Langkah unggah
 
-## Cara 1 - unggah lewat situs GitHub (paling cepat)
+1. Buat repo publik baru, mis. `english-for-nusantara`.
+2. Ekstrak arsip, lalu **Add file > Upload files**, seret semua berkas hasil
+   ekstrak ke akar repo. Pastikan `.nojekyll` ikut (di Linux/macOS tekan Ctrl+H
+   agar berkas tersembunyi terlihat).
+3. **Settings > Pages**: Source **Deploy from a branch**, Branch **main**,
+   folder **/ (root)**, klik **Save**.
+4. Tunggu 1-3 menit, URL menjadi `https://<nama-user>.github.io/<nama-repo>/`.
 
-1. Buat repositori baru, misalnya `english-for-nusantara`, status **Public**.
-2. Ekstrak zip ini ke satu folder di komputer.
-3. Di halaman repo, klik **Add file > Upload files**.
-4. Seret **semua berkas hasil ekstrak** (bukan foldernya) ke area unggah. Pastikan
-   `.nojekyll` ikut terbawa. Di Linux/macOS aktifkan tampilan berkas tersembunyi
-   (Ctrl+H) agar `.nojekyll` terlihat.
-5. Tulis pesan commit, lalu **Commit changes**.
-6. Buka **Settings > Pages**. Bagian **Build and deployment**:
-   - Source: **Deploy from a branch**
-   - Branch: **main**, folder **/ (root)**
-   - klik **Save**.
-7. Tunggu 1-3 menit. URL situs muncul di bagian atas halaman Pages:
-   `https://<nama-user>.github.io/<nama-repo>/`
+Semua `src`/`href` di kedua halaman bersifat relatif, jadi aman di subpath
+`/<nama-repo>/`.
 
-## Cara 2 - lewat Git di komputer
+## 3. Bila memakai varian `-jekyll-`
 
-```bash
-cd folder-hasil-ekstrak
-git init -b main
-git add .
-git add -f .nojekyll
-git commit -m "Deploy English For Nusantara"
-git remote add origin https://github.com/<nama-user>/<nama-repo>.git
-git push -u origin main
+Varian ini memuat `Code.gs` dan `supabase/` **plus** `_config.yml`
+(`exclude: Code.gs, supabase, DEPLOY.md, ...`) dan **tanpa** `.nojekyll`.
+Hasilnya kode server tetap ada di repo (terlihat di tab Files, ikut `git clone`)
+tetapi tidak terbit di situs: `https://<user>.github.io/<repo>/Code.gs` -> 404.
+
+Jangan sekali-kali mengunggah `Code.gs` ke repo yang memakai `.nojekyll`, karena
+GitHub Pages menyajikan setiap berkas di root repo dan `Code.gs` akan dapat
+diunduh siapa pun.
+
+## 4. Supabase (opsional)
+
+Isi `supabase-config.js`:
+
+```js
+window.EFN_SB = {
+  url: 'https://<project-ref>.supabase.co',
+  anonKey: 'sb_publishable_...'   // kunci publik, aman disebar
+};
 ```
 
-Lalu aktifkan Pages seperti langkah 6 di atas.
+Lalu jalankan `supabase/01_skema.sql` di Supabase > SQL Editor. Tanpa itu
+aplikasi tetap jalan lewat Apps Script dan lencana di halaman login menampilkan
+`Supabase: Skema belum dijalankan`. Lihat `PANDUAN-SUPABASE.txt` untuk detail.
 
-## Setelah terbit - yang perlu dicek
+## 5. Keterangan fitur Alokasi Waktu (unggah PDF)
 
-1. Buka `https://<nama-user>.github.io/<nama-repo>/` lalu masuk sebagai guru.
-2. Buka `https://<nama-user>.github.io/<nama-repo>/belajar.html` untuk memastikan
-   materi interaktif termuat (path di aplikasi semuanya relatif, jadi aman di
-   subfolder repo).
-3. Data aplikasi **tidak** tersimpan di GitHub. Semua data tetap dikirim ke URL
-   Apps Script yang tertanam di `index.html`, jadi tidak ada data siswa di repo
-   publik. Jangan pernah menaruh data siswa di repo ini.
+Menu Alokasi Waktu > unggah menerima berkas gambar (kalender/jadwal) dan PDF.
+Untuk PDF, pembaca mengenali dua gaya dokumen dan menampilkan panel
+**"0. Keterangan hasil baca PDF"** sebelum data diterapkan:
 
-## Sinkronisasi dengan Apps Script
+- **Kalender Pendidikan** (tabel `Tanggal | Kegiatan`): membaca seluruh baris
+  agenda, rentang tanggal gaya Indonesia (`2-3 Juli 2026`,
+  `15-17, 20-21 Juli 2026`, `3 s.d 31 Agustus 2026`,
+  `26 Juli - 01 Agustus 2026`, `30 November - 11 Desember 2026`,
+  `28 Desember 2026 - 8 Januari 2027`), mengelompokkan jenis (libur, tanpa KBM,
+  asesmen, kegiatan), dan memisahkan semester 1 / 2 dari "Hari pertama masuk
+  sekolah".
+- **Jadwal Pelajaran** bergaya kolom kelas (`7.A` .. `9.G`): membaca grid jam x
+  kelas, kode guru (termasuk kode penugasan ganda `12,2`), tabel daftar guru
+  (`No | Nama guru | Mata pelajaran | WK`), dan blok catatan `NB`.
 
-`index.html` memanggil URL Apps Script (`/exec`) yang sudah tertanam sebagai
-`DEFAULT_GAS_URL`. Bila URL deployment berubah, ubah nilai itu di dalam
-`index.html` (cari `DEFAULT_GAS_URL`) atau isi lewat menu pengaturan aplikasi.
+Kelas pada grid dipetakan ke rombel dengan nama yang dinormalkan
+(`7.A` = `7-A` = `Kelas 7 A`).
 
-Perbaikan sisi server hanya aktif setelah `Code.gs` di-deploy ulang di Apps Script:
-tempel seluruh isi `Code.gs`, **Simpan**, lalu **Deploy > Manage deployments > Edit
-> Version: New version > Deploy**. Jangan membuat deployment baru agar URL `/exec`
-tidak berubah.
+## 6. Perbarui situs
 
-## Memperbarui situs
-
-Unggah ulang berkas yang berubah, commit, lalu tunggu 1-3 menit. GitHub Pages
-menyimpan cache beberapa menit; lakukan hard refresh (Ctrl+Shift+R) bila
-tampilan masih versi lama.
-
-## Realtime antar perangkat (Supabase)
-
-Agar guru dan siswa di perangkat berbeda saling melihat perubahan dalam hitungan
-detik:
-
-1. Jalankan `supabase/01_skema.sql` (dari arsip backup) di Supabase > SQL Editor. Aman diulang.
-2. Isi `supabase-config.js`: `url` = Project URL (boleh ringkas, cukup `<project-ref>`),
-   `anonKey` = kunci publik (`anon public` lama atau `sb_publishable_...` baru). Urutan
-   akses data: Supabase lebih dulu, Apps Script menyusul sebagai cadangan dan realtime
-   tetap lewat websocket Supabase.
-3. Deploy ulang `Code.gs` di Apps Script (lihat bagian di atas).
-
-Bila `supabase-config.js` dibiarkan kosong, aplikasi tetap berjalan penuh lewat
-Apps Script saja - hanya lebih lambat (polling revisi tiap 8-12 detik).
-
-## Catatan keamanan
-
-- Jangan menaruh `Code.gs`, token WhatsApp, atau data siswa di repo publik.
-  GitHub Pages menyajikan setiap berkas di repo, jadi `https://<user>.github.io/<repo>/Code.gs`
-  bisa diunduh siapa pun bila berkas itu ikut diunggah. Simpan `Code.gs` hanya di
-  editor Apps Script; arsip lengkap cukup disimpan lokal.
-- Varian arsip lengkap (isinya termasuk `Code.gs` dan `supabase/01_skema.sql`):
-  bila tetap ingin keduanya ada di repo, hapus `.nojekyll` lalu tambahkan
-  `_config.yml` berisi `exclude: [Code.gs, supabase]` sehingga GitHub Pages
-  (mode Jekyll) tidak ikut menerbitkannya. Varian siap-pakai untuk cara ini
-  tersedia sebagai arsip `...lengkap-jekyll...zip`.
-- Situs statis ini tidak menyimpan kunci rahasia. Kunci `WA_API_KEY` dan token
-  `WA_TOKEN` disimpan di Script Properties Apps Script, bukan di kode.
-- `supabase-config.js` hanya boleh berisi kunci `anon public`. Kunci
-  `service_role` membuka seluruh database tanpa RLS - jangan pernah ditaruh di
-  berkas situs.
-- PIN siswa tidak lagi ikut pada data kelas yang dikirim ke perangkat siswa.
+Unggah ulang `index.html` dan `belajar.html` yang baru (Add file > Upload files,
+timpa berkas lama). Tidak perlu mengubah pengaturan Pages.

@@ -213,6 +213,61 @@
     };
     // Kunci gaya lama (JWT anon) dikirim di apikey + Authorization; kunci gaya baru
     // (sb_publishable_...) bukan JWT sehingga cukup di apikey.
+    // ===== DAFTAR OBJEK SKEMA =====
+    // Pesan "skema belum dijalankan" baru berguna bila jelas objek mana yang belum ada.
+    // Semua pemeriksaan di bawah tidak mengubah data: kode kelas uji dipilih agar tidak
+    // pernah cocok dengan kelas sungguhan, sehingga fungsi siswa_* langsung menolak.
+    const OBJEK_SKEMA = [
+        { nama: 'tabel kelas', jenis: 'tabel', path: '/rest/v1/kelas?select=class_code&limit=1' },
+        { nama: 'tabel siswa', jenis: 'tabel', path: '/rest/v1/siswa?select=sid&limit=1' },
+        { nama: 'tabel kelas_revisi', jenis: 'tabel', path: '/rest/v1/kelas_revisi?select=class_code&limit=1' },
+        { nama: 'fungsi siswa_masuk', jenis: 'rpc', rpc: 'siswa_masuk', args: { p_code: 'EFNCEK-0', p_nama: 'cek', p_pin: '0' } },
+        { nama: 'fungsi siswa_tarik', jenis: 'rpc', rpc: 'siswa_tarik', args: { p_code: 'EFNCEK-0', p_sid: '0', p_pin: '0' } },
+        { nama: 'fungsi siswa_kirim', jenis: 'rpc', rpc: 'siswa_kirim', args: { p_code: 'EFNCEK-0', p_sid: '0', p_pin: '0', p_data: {} } },
+        { nama: 'fungsi siswa_pesan_premium', jenis: 'rpc', rpc: 'siswa_pesan_premium', args: { p_code: 'EFNCEK-0', p_sid: '0', p_pin: '0', p_sem: '1' } }
+    ];
+
+    function objekAda(status, teks) {
+        const t = String(teks || '');
+        // 404 PGRST205 (tabel) / PGRST202 (fungsi) = objek belum dibuat.
+        if (status === 404 && /PGRST20[25]|Could not find the (table|function)/i.test(t)) return false;
+        // 401/403 = objek ada tetapi menolak peran ini (mis. fungsi khusus guru).
+        if (status === 401 || status === 403) return true;
+        return status >= 200 && status < 300;
+    }
+
+    // Periksa objek skema satu per satu. Dipanggil manual (Cek Status Sistem).
+    window.efnCekSkema = async function () {
+        const rep = { objek: {}, kurang: [], lengkap: false, waktu: new Date().toISOString() };
+        if (!status.dikonfigurasi) { rep.pesan = 'Supabase belum diatur (supabase-config.js kosong).'; return rep; }
+        for (const o of OBJEK_SKEMA) {
+            let ada = false;
+            try {
+                let r;
+                if (o.jenis === 'tabel') {
+                    r = await fetch(SB_URL + o.path, { headers: headerKunci(), cache: 'no-store' });
+                } else {
+                    r = await fetch(SB_URL + '/rest/v1/rpc/' + o.rpc, {
+                        method: 'POST',
+                        headers: Object.assign({ 'Content-Type': 'application/json' }, headerKunci()),
+                        body: JSON.stringify(o.args || {}),
+                        cache: 'no-store'
+                    });
+                }
+                let teks = '';
+                try { teks = await r.text(); } catch (e) { /* abaikan */ }
+                ada = objekAda(r.status, teks);
+                if (o.jenis === 'tabel' && r.status === 200) catatSkema(200, '');
+                if (o.jenis === 'tabel' && r.status === 404) catatSkema(404, teks);
+            } catch (e) { ada = false; }
+            rep.objek[o.nama] = ada;
+            if (!ada) rep.kurang.push(o.nama);
+        }
+        rep.lengkap = rep.kurang.length === 0;
+        lencanaStatus();
+        return rep;
+    };
+
     function headerKunci(pakaiAuth) {
         const h = { apikey: SB_KEY };
         if (pakaiAuth || !KUNCI_BARU) h.Authorization = 'Bearer ' + SB_KEY;
