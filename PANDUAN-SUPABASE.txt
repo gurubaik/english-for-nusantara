@@ -1,0 +1,59 @@
+EFN x SUPABASE — TAHAP 1 (uji paralel; aplikasi lama tidak disentuh)
+=====================================================================
+Dipercepat lewat Supabase: login siswa, hasil ujian, nilai, status Premium, data kelas (realtime ke guru).
+Tetap lewat Apps Script (tidak berubah): WhatsApp/Fonnte, token guru, Google Sheets, cadangan Drive, materi unggahan.
+Bila Supabase gagal/mati, aplikasi otomatis kembali memakai Apps Script.
+
+A. BUAT PROYEK (sekali)
+ 1. supabase.com > New project. Wilayah: Southeast Asia (Singapore). Catat password database.
+ 2. Authentication > Providers > Email.
+    - Uji cepat: matikan "Confirm email".
+    - Dipakai sungguhan: biarkan menyala (guru klik tautan konfirmasi satu kali) agar orang lain tidak bisa mendaftar dengan email guru.
+ 3. SQL Editor > New query > tempel seluruh isi supabase/01_skema.sql > Run (harus "Success").
+ 4. Project Settings > API: salin "Project URL" dan "anon public key".
+
+B. PASANG DI SITUS BARU (jangan menimpa yang sedang berjalan)
+ 1. Buat repositori GitHub BARU (mis. english-for-nusantara-sb), unggah seluruh isi zip siap-upload dari panduan GitHub. Berkas supabase/01_skema.sql TIDAK disertakan di zip itu (ada di arsip backup): jangan pernah diunggah ke repo publik.
+ 2. Edit supabase-config.js: isi url dan anonKey dari langkah A4.
+ 3. Alamat Apps Script (Code.gs v26) tetap yang sekarang. Tidak perlu deploy ulang.
+
+C. UJI
+ 1. Buka situs baru, masuk sebagai guru (email & PIN yang sama). Akun Supabase dibuat otomatis (kata sandi diturunkan dari PIN).
+    Bila konfirmasi email menyala, buka email dari Supabase lalu masuk lagi.
+ 2. Tunggu beberapa detik. Supabase > Table Editor: tabel kelas dan siswa terisi (unggahan pertama = migrasi data kelas).
+ 3. Di HP, buka situs baru > Masuk Siswa (Kode Kelas, nama, PIN). Kerjakan satu ujian.
+ 4. Di portal guru (Daftar Nilai / Siswa Premium) hasilnya muncul dalam hitungan detik.
+ 5. Uji juga: pesan Premium -> konfirmasi guru -> menyala di siswa.
+
+D. CATATAN
+ - Situs lama tetap jalan; keduanya bisa dipakai bersamaan (data digabung, cap waktu terbaru menang).
+ - Cadangan Drive tetap dibuat dari portal guru yang terbuka; pertahankan cadangan harian Apps Script.
+ - Kembali ke cara lama: kosongkan url/anonKey di supabase-config.js.
+ - Paket gratis Supabase bisa dijeda bila lama tidak dipakai (mis. libur panjang). Untuk kelas sungguhan pertimbangkan paket berbayar.
+ - PIN siswa tidak dikirim ke siswa lain; tebakan PIN dibatasi 8 kali per 10 menit per nama.
+
+E. REALTIME ANTAR PERANGKAT (JALANKAN ULANG SQL BILA SUDAH PERNAH PASANG)
+ 1. Supabase > SQL Editor > New query > tempel SELURUH isi supabase/01_skema.sql > Run.
+    Aman diulang. Berkas ini menambahkan:
+      - tabel kelas_revisi: nomor revisi per kelas (tidak memuat data pribadi siswa),
+      - pemicu (trigger) yang menaikkan nomor revisi setiap kelas/siswa berubah,
+      - fungsi pangkas_ts: cap waktu dari perangkat yang jamnya maju dipangkas ke waktu server,
+      - pendaftaran kelas + kelas_revisi ke publikasi Realtime.
+ 2. Database > Replication (Publications): pastikan supabase_realtime memuat tabel
+    kelas, siswa, dan kelas_revisi. Bila belum, tambahkan lewat tombol Source.
+ 3. Uji: buka portal guru di laptop dan siswa di HP. Siswa mengerjakan satu ujian. Di laptop
+    guru hasilnya muncul dalam 1-3 detik tanpa memuat ulang halaman.
+
+F. BATASAN YANG PERLU DIKETAHUI
+ - Tanpa Supabase (supabase-config.js kosong) aplikasi tetap sinkron, tetapi memakai penarikan
+   berkala: guru tiap 8 detik, siswa tiap 12 detik, dan hasil belajar interaktif dikirim 1,2
+   detik setelah siswa selesai. Di jalur ini "realtime" berarti cepat, bukan seketika.
+ - Dengan Supabase, perubahan dikirim langsung (push) lewat Realtime; penarikan berkala tetap
+   berjalan sebagai cadangan bila Realtime gagal atau jaringan terputus.
+ - Jam perangkat diselaraskan ke jam server (serverTime Apps Script / kolom waktu Supabase)
+   dan server memangkas cap waktu yang lebih dari 2 menit di depan. Inilah yang membuat hasil
+   tugas siswa tidak lagi kalah saat data digabung di server.
+ - supabase-config.js hanya boleh berisi kunci "anon public". JANGAN pernah menaruh kunci
+   service_role di sana: kunci itu melewati seluruh aturan keamanan database.
+ - Folder supabase/ tidak dipakai situs, hanya untuk dijalankan di SQL Editor. Boleh tidak
+   diunggah ke repositori GitHub.

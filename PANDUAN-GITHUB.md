@@ -11,8 +11,17 @@ begitu diekstrak, isi folder hasil ekstrak = akar situs (root repo).
 | `belajar.html` | Materi belajar interaktif. Dibuka oleh `index.html` lewat iframe dan tautan. |
 | `banner.png` | Gambar pratinjau tautan (Open Graph) dan latar beranda. |
 | `og-image.jpg` | Gambar pratinjau saat tautan dibagikan di WhatsApp/media sosial. |
+| `supabase-adapter.js` | Jembatan Supabase: realtime antar perangkat + fallback ke Apps Script. |
+| `supabase-config.js` | **Kosong secara sengaja.** Isi `url` dan `anonKey` proyek Supabase Anda. |
+| `Template_Perhitungan_Nilai.xlsx` | Templat Excel yang ditautkan dari menu rekap nilai. |
+| `PANDUAN-SUPABASE.txt` | Langkah pasang Supabase + penjelasan realtime. |
 | `.nojekyll` | Menonaktifkan pemrosesan Jekyll agar semua berkas tersaji apa adanya. |
 | `PANDUAN-GITHUB.md` | Berkas ini. |
+
+Catatan: `supabase/01_skema.sql` juga **tidak disertakan** di arsip ini. Skema itu
+hanya untuk dijalankan sekali di Supabase > SQL Editor, dan isinya (fungsi RPC,
+atau aturan RLS) akan bisa diunduh publik bila ikut diunggah ke repo. Ambil dari
+arsip `english-for-nusantara-backup-*.zip` atau dari panel berkas proyek.
 
 Catatan: `Code.gs` **tidak disertakan** di arsip ini. Itu kode server Google Apps
 Script, bukan berkas situs. Kalau diletakkan di root repo, GitHub Pages akan
@@ -77,8 +86,24 @@ Unggah ulang berkas yang berubah, commit, lalu tunggu 1-3 menit. GitHub Pages
 menyimpan cache beberapa menit; lakukan hard refresh (Ctrl+Shift+R) bila
 tampilan masih versi lama.
 
+## Realtime antar perangkat (Supabase)
+
+Agar guru dan siswa di perangkat berbeda saling melihat perubahan dalam hitungan
+detik:
+
+1. Jalankan `supabase/01_skema.sql` (dari arsip backup) di Supabase > SQL Editor. Aman diulang.
+2. Isi `supabase-config.js` dengan `url` + `anonKey` proyek Supabase Anda.
+3. Deploy ulang `Code.gs` di Apps Script (lihat bagian di atas).
+
+Bila `supabase-config.js` dibiarkan kosong, aplikasi tetap berjalan penuh lewat
+Apps Script saja - hanya lebih lambat (polling revisi tiap 8-12 detik).
+
 ## Catatan keamanan
 
 - Jangan menaruh `Code.gs`, token WhatsApp, atau data siswa di repo publik.
 - Situs statis ini tidak menyimpan kunci rahasia. Kunci `WA_API_KEY` dan token
   `WA_TOKEN` disimpan di Script Properties Apps Script, bukan di kode.
+- `supabase-config.js` hanya boleh berisi kunci `anon public`. Kunci
+  `service_role` membuka seluruh database tanpa RLS - jangan pernah ditaruh di
+  berkas situs.
+- PIN siswa tidak lagi ikut pada data kelas yang dikirim ke perangkat siswa.
