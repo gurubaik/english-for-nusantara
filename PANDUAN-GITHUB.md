@@ -101,6 +101,14 @@ Apps Script saja - hanya lebih lambat (polling revisi tiap 8-12 detik).
 ## Catatan keamanan
 
 - Jangan menaruh `Code.gs`, token WhatsApp, atau data siswa di repo publik.
+  GitHub Pages menyajikan setiap berkas di repo, jadi `https://<user>.github.io/<repo>/Code.gs`
+  bisa diunduh siapa pun bila berkas itu ikut diunggah. Simpan `Code.gs` hanya di
+  editor Apps Script; arsip lengkap cukup disimpan lokal.
+- Varian arsip lengkap (isinya termasuk `Code.gs` dan `supabase/01_skema.sql`):
+  bila tetap ingin keduanya ada di repo, hapus `.nojekyll` lalu tambahkan
+  `_config.yml` berisi `exclude: [Code.gs, supabase]` sehingga GitHub Pages
+  (mode Jekyll) tidak ikut menerbitkannya. Varian siap-pakai untuk cara ini
+  tersedia sebagai arsip `...lengkap-jekyll...zip`.
 - Situs statis ini tidak menyimpan kunci rahasia. Kunci `WA_API_KEY` dan token
   `WA_TOKEN` disimpan di Script Properties Apps Script, bukan di kode.
 - `supabase-config.js` hanya boleh berisi kunci `anon public`. Kunci

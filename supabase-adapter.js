@@ -1,16 +1,140 @@
 /* EFN x Supabase (tahap 1) — mempercepat data kelas, hasil ujian, nilai, dan Premium.
    Tidak aktif bila supabase-config.js kosong. Bila Supabase gagal, semua otomatis kembali ke Apps Script. */
 (function () {
+    // ===== DIAGNOSTIK KONEKSI SUPABASE =====
+    // Aplikasi selalu kembali ke Apps Script bila Supabase mati, sehingga kegagalan
+    // Supabase tidak pernah muncul sebagai galat. Karena itu status koneksi dicatat dan
+    // ditampilkan di tiga tempat: lencana "Supabase" di halaman login, baris pada
+    // "Cek Status Sistem" (panel admin), dan fungsi konsol: await efnCekSupabase()
     const C = window.EFN_SB || {};
-    if (!C.url || !C.anonKey) return;
+    const SB_URL = String(C.https://okqdxmbwtuvbqepocowf.supabase.co || '').trim().replace(/\/+$/, '');
+    const SB_KEY = String(C.sb_publishable_CrOd2Q6uLy03dIcAScDvoQ_yuLC9eLP || '').trim();
+    const status = {
+        dikonfigurasi: !!(SB_URL && SB_KEY),
+        url: SB_URL,
+        sdk: false,
+        kanal: 'belum',
+        rpcOk: 0,
+        rpcGagal: 0,
+        terakhirGalat: '',
+        terakhirOk: null,
+        terhubung: false
+    };
+    window.EFN_SB_STATUS = status;
+
+    function lencanaStatus() {
+        try {
+            let el = document.getElementById('supabase-status-badge');
+            if (!el) {
+                const anchor = document.getElementById('cloud-status-badge');
+                if (!anchor || !anchor.parentNode) return;
+                el = document.createElement('span');
+                el.id = 'supabase-status-badge';
+                anchor.parentNode.insertBefore(el, anchor.nextSibling);
+            }
+            let teks = 'Supabase: Tidak Aktif';
+            let kelas = 'text-[11px] font-bold text-slate-400';
+            let judul = 'supabase-config.js kosong: aplikasi berjalan lewat Apps Script saja. Ini normal bila belum memakai Supabase.';
+            if (status.dikonfigurasi) {
+                if (status.terhubung) {
+                    teks = 'Supabase Terhubung ✓';
+                    kelas = 'text-[11px] font-extrabold text-mint';
+                    judul = 'Terbukti tersambung. RPC berhasil: ' + status.rpcOk + ', kanal realtime: ' + status.kanal + ', terakhir: ' + (status.terakhirOk || '-');
+                } else if (status.rpcGagal > 0 || status.kanal === 'CHANNEL_ERROR' || status.kanal === 'TIMED_OUT') {
+                    teks = 'Supabase Gagal';
+                    kelas = 'text-[11px] font-extrabold text-red-600';
+                    judul = 'Gagal: ' + (status.terakhirGalat || status.kanal) + '. Aplikasi tetap jalan lewat Apps Script.';
+                } else {
+                    teks = 'Supabase: Menghubungkan...';
+                    judul = 'Terkonfigurasi, belum ada balasan dari Supabase. Jalankan efnCekSupabase() di konsol peramban.';
+                }
+            }
+            el.textContent = teks;
+            el.className = kelas;
+            el.title = judul;
+        } catch (e) { /* abaikan: lencana hanya penanda, tidak boleh mengganggu aplikasi */ }
+    }
+    try { document.addEventListener('DOMContentLoaded', lencanaStatus); } catch (e) { /* abaikan */ }
+    setInterval(lencanaStatus, 10000);
+    lencanaStatus();
+
+    if (!status.dikonfigurasi) {
+        status.kanal = 'tidak aktif';
+        window.efnCekSupabase = function () {
+            const rep = {
+                dikonfigurasi: false,
+                url: SB_URL,
+                terhubung: false,
+                kanal: 'tidak aktif',
+                waktu: new Date().toISOString(),
+                pesan: 'supabase-config.js kosong: aplikasi berjalan lewat Apps Script saja (bukan galat).'
+            };
+            try { console.warn('[Supabase] BELUM DIATUR.', rep); } catch (e) { /* abaikan */ }
+            lencanaStatus();
+            return Promise.resolve(rep);
+        };
+        return;
+    }
+
     let sb = null;
     const ready = new Promise(res => {
         if (window.supabase) return res();
         const s = document.createElement('script');
         s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js';
         s.onload = res; s.onerror = res; document.head.appendChild(s);
-    }).then(() => { if (window.supabase) sb = window.supabase.createClient(C.url, C.anonKey, { auth: { persistSession: true, autoRefreshToken: true } }); });
-    const rpc = async (nama, args) => { await ready; if (!sb) throw new Error('Supabase tidak tersedia'); const r = await sb.rpc(nama, args); if (r.error) throw r.error; return r.data; };
+        // Jaring pengaman: bila CDN tidak menjawab sama sekali (diblokir jaringan sekolah /
+        // ekstensi peramban), janji ini tidak boleh menggantung. Dengan ini status SDK
+        // dilaporkan "tidak termuat" dan aplikasi tetap jalan lewat Apps Script.
+        setTimeout(res, 8000);
+    }).then(() => {
+        if (window.supabase) sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+        status.sdk = !!sb;
+        lencanaStatus();
+    });
+    const rpc = async (nama, args) => {
+        try {
+            await ready; if (!sb) throw new Error('SDK Supabase belum termuat');
+            const r = await sb.rpc(nama, args); if (r.error) throw r.error;
+            status.rpcOk++; status.terhubung = true; status.terakhirOk = new Date().toISOString(); lencanaStatus();
+            return r.data;
+        } catch (e) {
+            status.rpcGagal++; status.terakhirGalat = String((e && e.message) || e); lencanaStatus();
+            throw e;
+        }
+    };
+
+    // Pemeriksaan koneksi menyeluruh tanpa mengubah data. Panggil di konsol: await efnCekSupabase()
+    window.efnCekSupabase = async function () {
+        const rep = {
+            dikonfigurasi: true,
+            url: SB_URL,
+            sdk: false,
+            rest: null,
+            kanal: status.kanal,
+            sesiGuru: null,
+            rpcOk: status.rpcOk,
+            rpcGagal: status.rpcGagal,
+            galatTerakhir: status.terakhirGalat,
+            terhubung: false,
+            waktu: new Date().toISOString()
+        };
+        try { await ready; rep.sdk = !!sb; } catch (e) { rep.galatSdk = String((e && e.message) || e); }
+        // Membaca 1 baris kelas_revisi: anon diizinkan, tanpa data pribadi, tanpa mengubah data.
+        try {
+            const r = await fetch(SB_URL + '/rest/v1/kelas_revisi?select=class_code&limit=1', {
+                headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY },
+                cache: 'no-store'
+            });
+            rep.rest = r.status;
+            if (r.status === 200) rep.terhubung = true;
+            else rep.pesanRest = String(await r.text()).slice(0, 300);
+        } catch (e) { rep.galatRest = String((e && e.message) || e); }
+        try { if (sb) { const s = await sb.auth.getSession(); rep.sesiGuru = !!(s && s.data && s.data.session); } } catch (e) { /* abaikan */ }
+        if (rep.terhubung) { status.terhubung = true; status.terakhirOk = rep.waktu; }
+        lencanaStatus();
+        try { console.log('[Supabase] ' + (rep.terhubung ? 'TERHUBUNG' : 'TIDAK TERHUBUNG'), rep); } catch (e) { /* abaikan */ }
+        return rep;
+    };
     const palsu = j => ({ ok: true, json: async () => j, text: async () => JSON.stringify(j) });
     // Waktu server Supabase (kolom "waktu") dipakai menyelaraskan jam perangkat, sama
     // seperti serverTime dari Apps Script: cap waktu (_ts) harus sebanding antar perangkat.
@@ -105,7 +229,12 @@
                     if (!examIsRunning()) { try { refreshStudentFromCloud(); } catch (e) { /* abaikan */ } }
                 });
             }
-            kanal.subscribe(st => { if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') setTimeout(dengarkan, 5000); });
+            kanal.subscribe(st => {
+                status.kanal = st;
+                if (st === 'SUBSCRIBED') { status.terhubung = true; status.terakhirOk = new Date().toISOString(); }
+                lencanaStatus();
+                if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') setTimeout(dengarkan, 5000);
+            });
         } catch (e) { /* cadangan: penarikan berkala */ }
     }
     // Tab kembali aktif / jaringan kembali: segarkan langganan dan data

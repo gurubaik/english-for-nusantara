@@ -594,6 +594,7 @@
                             ⚡ Coba Akun Demo Guru
                         </button>
                         <span id="cloud-status-badge" class="text-[11px] font-extrabold text-mint">Cloud &amp; Google Drive Terhubung ✓</span>
+                        <span id="supabase-status-badge" class="text-[11px] font-bold text-slate-400" title="Status koneksi Supabase">Supabase: Tidak Aktif</span>
                     </div>
                 </div>
             </div>
@@ -8771,6 +8772,33 @@ function pdfJadwalGuru(grid, kode) {
             add('Layar penuh (ujian)', !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen), 'Jika tidak didukung (mis. iPhone), ujian tetap jalan tanpa layar penuh.');
 
             add('Gambar banner', true, 'Banner bawaan sudah tertanam di file; tidak perlu unggah gambar terpisah.');
+
+            // ---- Supabase (opsional; hanya aktif bila supabase-config.js diisi) ----
+            const sbCfg = window.EFN_SB || {};
+            const sbUrl = String(sbCfg.url || '').trim().replace(/\/+$/, '');
+            const sbKey = String(sbCfg.anonKey || '').trim();
+            if (!sbUrl || !sbKey) {
+                add('Supabase', true, 'Belum diatur (supabase-config.js kosong). Aplikasi berjalan lewat Apps Script saja; ini normal bila belum memakai Supabase.');
+            } else {
+                add('Supabase: konfigurasi', true, 'Terisi: ' + sbUrl + ' (kunci anon ' + sbKey.length + ' karakter).');
+                add('Supabase: SDK', !!window.supabase, window.supabase ? 'Termuat dari CDN jsdelivr.' : 'Gagal dimuat; cek koneksi internet atau pemblokiran CDN.');
+                try {
+                    const ctrlSb = new AbortController();
+                    const timerSb = setTimeout(() => ctrlSb.abort(), 10000);
+                    const resSb = await fetch(sbUrl + '/rest/v1/kelas_revisi?select=class_code&limit=1', {
+                        headers: { apikey: sbKey, Authorization: 'Bearer ' + sbKey },
+                        signal: ctrlSb.signal, cache: 'no-store'
+                    });
+                    clearTimeout(timerSb);
+                    add('Supabase: koneksi', resSb.ok, resSb.ok
+                        ? 'Server Supabase menjawab. Data kelas lewat Supabase.'
+                        : 'Jawaban ' + resSb.status + ': ' + String(await resSb.text()).slice(0, 160) + '. Periksa kunci anon dan sudahkah 01_skema.sql dijalankan.');
+                } catch (e) {
+                    add('Supabase: koneksi', false, 'Tidak terjangkau. Periksa URL proyek, kunci anon, atau proyek Supabase sedang dijeda (paket gratis).');
+                }
+                const stSb = window.EFN_SB_STATUS || {};
+                add('Supabase: realtime', stSb.kanal === 'SUBSCRIBED', 'Status kanal: ' + (stSb.kanal || 'belum') + '. Realtime menyala setelah login guru atau siswa; bila gagal, penarikan berkala tetap jalan.');
+            }
 
             const gas = getGasUrl();
             if (!gas) {
