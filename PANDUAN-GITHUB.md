@@ -61,9 +61,14 @@ aplikasi tetap jalan lewat Apps Script dan lencana di halaman login menampilkan
 
 ## 5. Keterangan fitur Alokasi Waktu (unggah PDF)
 
-Menu Alokasi Waktu > unggah menerima berkas gambar (kalender/jadwal) dan PDF.
-Untuk PDF, pembaca mengenali dua gaya dokumen dan menampilkan panel
-**"0. Keterangan hasil baca PDF"** sebelum data diterapkan:
+Menu Alokasi Waktu hanya meminta **dua dokumen**: Kalender Pendidikan dan
+Jadwal Pelajaran (satu panel unggah berisi dua slot). Keduanya membentuk
+keterangan (tanggal semester, libur, agenda, hari mengajar, jumlah pertemuan dan
+JP) yang dipakai modul **Prota** dan **Promes**. Panel
+**"0. Keterangan hasil baca PDF"** menampilkan hasil baca sebelum data
+diterapkan, dan panel "Siap dipakai" menunjukkan apa yang masih kurang.
+
+Pembaca PDF mengenali dua gaya dokumen:
 
 - **Kalender Pendidikan** (tabel `Tanggal | Kegiatan`): membaca seluruh baris
   agenda, rentang tanggal gaya Indonesia (`2-3 Juli 2026`,

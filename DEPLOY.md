@@ -43,10 +43,20 @@ diteruskan ke Apps Script, supaya batas percobaan Supabase tidak jadi sia-sia.
 
 ## Alokasi Waktu (kalender & jadwal)
 
-Unggah PDF pada menu Alokasi Waktu. Pembaca menampilkan panel
-**"0. Keterangan hasil baca PDF"** (judul dokumen, jumlah agenda/kelas/kode
-guru, catatan `NB`, tabel kode guru) sebelum data diterapkan. Uji regresi ada di
-`tests/alokasi-pdf.test.mjs` dengan fixture koordinat PDF asli di
+Sumber data hanya dua dokumen: **Kalender Pendidikan** dan **Jadwal Pelajaran**.
+Keduanya diunggah dari satu panel "0. Unggah Kalender Pendidikan & Jadwal
+Pelajaran". Hasil baca keduanya digabung ke satu paket konfirmasi, jadi
+mengunggah yang satu tidak menghapus yang lain.
+
+Dari keduanya dibentuk **keterangan** (tanggal semester, libur, agenda, hari
+mengajar per rombel, jumlah pertemuan dan JP). Keterangan itulah yang dibaca
+modul **Prota** dan **Promes** lewat `keteranganAktif()`; panel "Siap dipakai"
+di menu Alokasi Waktu menyebut apa yang masih kurang dan punya tombol pintasan
+ke Prota/Promes.
+
+Uji regresi: `tests/alokasi-pdf.test.mjs` (pembaca PDF) dan
+`tests/alokasi-dokumen.test.mjs` (penggabungan dua dokumen, penerapan tidak
+saling menghapus, keterangan -> Prota/Promes). Fixture koordinat PDF asli ada di
 `tests/fixtures/`.
 
 ## Langkah manual setelah mengubah kode server
