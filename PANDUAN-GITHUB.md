@@ -1,50 +1,96 @@
-# Panduan Deploy ke GitHub Pages
+# English For Nusantara — Panduan Deploy & Pemakaian
 
-## Isi arsip siap-upload
+Aplikasi: `index.html` (portal guru/siswa/admin) + `belajar.html` (materi interaktif),
+didukung `Code.gs` (Google Apps Script) dan Supabase. Data kelas tersimpan di
+Google Drive/Sheets dan (bila Supabase aktif) di proyek Supabase Anda.
 
-`index.html`, `belajar.html`, `banner.png`, `og-image.jpg`, `supabase-adapter.js`,
-`supabase-config.js`, `Template_Perhitungan_Nilai.xlsx`, `.nojekyll`, `PANDUAN-GITHUB.md`,
-`PANDUAN-SUPABASE.txt`, `DEPLOY.md`.
+## 1. Isi arsip
 
-Arsip ini TIDAK memuat `Code.gs` maupun `supabase/01_skema.sql`: keduanya kode server dan
-skema database, dan GitHub Pages menyajikan semua berkas di akar repo ke publik.
+| Berkas | Keterangan |
+|---|---|
+| `index.html` | Aplikasi utama (CSS + JS inline) |
+| `belajar.html` | Materi belajar interaktif, dibuka lewat iframe |
+| `supabase-adapter.js` | Jembatan Supabase (login siswa, sinkron, realtime) |
+| `supabase-config.js` | Isi `url` + `anonKey` proyek Supabase Anda |
+| `banner.png`, `og-image.jpg`, `Template_Perhitungan_Nilai.xlsx` | Aset |
+| `.nojekyll` | Penanda GitHub Pages (arsip "lengkap"); diganti `_config.yml` pada varian Jekyll |
+| `Code.gs`, `supabase/01_skema.sql` | Hanya ada di arsip **lengkap** — jangan diunggah ke repo publik |
+| `PANDUAN-SUPABASE.txt`, `DEPLOY.md`, `PANDUAN-GITHUB.md` | Dokumentasi |
 
-## Langkah
+## 2. Deploy ke GitHub Pages
 
-1. Buat repositori publik baru.
-2. Ekstrak arsip, unggah SEMUA berkasnya ke akar repo (pastikan `.nojekyll` ikut; berkas titik
-   perlu ditampilkan dulu di Windows/macOS).
-3. Settings > Pages > Deploy from a branch > main > / (root) > Save.
-4. Tunggu 1-3 menit: `https://<user>.github.io/<repo>/`.
+1. Buat repo publik baru (mis. `english-for-nusantara`).
+2. Ekstrak arsip, unggah seluruh isi ke **akar** repo (pastikan `.nojekyll` ikut;
+   di Linux/macOS tekan Ctrl+H agar berkas tersembunyi tampil).
+3. **Settings > Pages**: Source **Deploy from a branch**, Branch **main**, folder
+   **/ (root)**, **Save**.
+4. Tunggu 1–3 menit. Situs: `https://<nama-user>.github.io/<nama-repo>/`.
 
-## Konfigurasi Supabase
+Varian **lengkap-jekyll** memakai `_config.yml` berisi `exclude: Code.gs, supabase,
+DEPLOY.md`. Dengan begitu `Code.gs` tetap ada di repo (bisa di-clone) tetapi **tidak**
+terbit di situs.
 
-`supabase-config.js` sudah berisi `url` dan `anonKey` (kunci publishable). Jangan pernah
-mengganti isinya dengan kunci rahasia (`sb_secret_...`).
+## 3. Backend Apps Script (Code.gs)
 
-## Memulihkan data kelas
+Tempel seluruh isi `Code.gs` di editor Apps Script, lalu
+**Deploy > Manage deployments > Edit > Version: New version > Deploy**.
+Jangan membuat deployment baru agar URL `/exec` tidak berubah. URL itu dibaca
+aplikasi dari `DEFAULT_GAS_URL` di `index.html`.
 
-Tidak perlu berkas JSON manual. Cadangan otomatis ada di Google Drive (folder
-`English_For_Nusantara_Database_Permanen`, berkas `teacher_<email>.json`) dan di Google Sheets.
+Token WhatsApp disimpan di Script Properties (`WA_TOKEN`, `WA_API_KEY`), bukan di kode.
 
-Buka portal guru > klik tombol Drive di kanan atas > modal "Sinkronisasi Google Drive":
+## 4. Supabase (opsional, untuk realtime)
 
-- `Terakhir berhasil sinkron` = bukti cadangan ada (bila kosong: tekan `Simpan ke Drive`).
-- `Pulihkan dari Drive` = tarik data kelas ke perangkat ini.
-- `Unduh (.json)` / `Pulihkan (.json)` = cadangan manual.
-- `Lihat file backup di Google Drive` = buka berkas cadangan di Drive.
+1. Jalankan `supabase/01_skema.sql` di **SQL Editor** (aman diulang).
+2. Isi `supabase-config.js`:
+   ```js
+   window.EFN_SB = {
+     url: 'https://<project-ref>.supabase.co',
+     anonKey: 'sb_publishable_...'
+   };
+   ```
+   Kunci `sb_publishable_...` adalah kunci publik. **Jangan** menaruh
+   `sb_secret_...` / `service_role` di berkas ini karena berkas ini tersaji publik.
+3. Periksa **Database > Publications > `supabase_realtime`** harus memuat `kelas`
+   dan `kelas_revisi`.
+4. Urutan akses data: **Supabase lebih dulu**, Apps Script sebagai cadangan.
+   Status koneksi tampil di lencana header, di **Admin > Cek Status Sistem**, dan
+   lewat `await efnCekSupabase()` di konsol peramban.
 
-Pemulihan menggabungkan data (cap waktu `_ts` terbaru menang), jadi data lokal tidak terhapus.
-Di perangkat lain, masuk dengan email dan PIN yang sama agar cadangan Drive terbaca.
+## 5. Alokasi Waktu (Kalender & Jadwal)
 
-Label Drive di header sekarang menyebut keadaan sebenarnya: `Tersimpan di Drive - HH.MM`,
-`Cadangan Drive gagal - periksa`, atau `Belum pernah backup - tekan untuk sinkron`.
+- Cukup **dua dokumen sumber**: Kalender Pendidikan dan Jadwal Pelajaran. Keduanya
+  boleh satu PDF yang sama atau dua berkas terpisah; **satu tombol unggah** saja,
+  jenis dokumen dikenali otomatis.
+- Hari libur terbaca otomatis dari kalender pendidikan; tidak ada isian libur manual.
+- Hasil baca keduanya digabung menjadi **keterangan** (tanggal semester, libur,
+  agenda, asesmen, hari & JP tiap kelas) yang dipakai **Prota** dan **Promes**.
+- Rombel untuk kelas lain yang diajar guru dibuat otomatis dari jadwal tersimpan.
+- **Dropdown kelas punya pilihan "Semua Kelas"** (`Semua Kelas (N)`). Saat dipilih:
+  kalender menandai gabungan hari mengajar **semua kelas yang diajar**, legenda
+  menampilkan rincian per kelas, tabel hasil berisi seluruh kelas, keterangan harian
+  menyebut kelas mana belajar tiap tanggal, dan **hasil cetak berlaku untuk semua
+  kelas** (bukan per kelas). Pilih satu kelas di dropdown untuk kembali ke tampilan
+  per kelas; mengganti jenjang juga mematikan mode gabungan.
+- Keterangan warna kalender: indigo tua = pertemuan kelas yang ditinjau (atau semua
+  kelas saat mode gabungan), indigo muda = hari mengajar kelas lain, amber = kegiatan
+  tanpa KBM, rose = libur kalender, abu = Minggu/Sabtu tanpa jadwal, putih = hari
+  efektif sekolah.
 
-## Alokasi Waktu
+## 6. Cadangan data
 
-Satu panel unggah untuk dua dokumen (Kalender Pendidikan + Jadwal Pelajaran); jenis dokumen
-dikenali otomatis, libur terbaca otomatis dari kalender, dan rombel kelas lain yang diajar
-dibuat otomatis (opsi default aktif) agar jurnal memuat semua hari mengajar. Legenda warna
-kalender tampil di bawah kalender. Kotak indigo muda menandai hari mengajar kelas lain yang juga
-Anda ajar. Grid jadwal disimpan setelah Terapkan, jadi rombel kelas lain dibuat otomatis saat
-modul dibuka - tidak perlu mengunggah ulang (untuk data lama: unggah jadwal sekali lagi).
+Header menampilkan keadaan Drive yang sebenarnya (`Tersimpan di Drive • jam`,
+`Belum pernah backup`, `Cadangan Drive gagal`). Tombol Drive membuka modal untuk
+**Simpan ke Drive**, **Pulihkan dari Drive**, **Unduh (.json)**, dan **Pulihkan (.json)**.
+Pemulihan menggabung berdasarkan cap waktu (`_ts`), tidak menimpa data yang lebih baru.
+Nama berkas cadangan: `teacher_<email>.json` di folder `English_For_Nusantara_Database_Permanen`.
+
+## 7. Uji
+
+```bash
+npm test      # uji logika (node --test)
+npm run build # validasi + salin ke dist/
+```
+
+Uji mencakup pembaca PDF kalender/jadwal, struktur unggah satu tombol, mode
+"Semua Kelas", dan label cadangan Drive.

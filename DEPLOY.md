@@ -1,78 +1,66 @@
-# Deploy English For Nusantara
+# Catatan Rilis — English For Nusantara
 
-Aplikasi terdiri atas dua halaman mandiri (`index.html`, `belajar.html`) + adapter Supabase,
-dengan backend Google Apps Script (`Code.gs`) dan database Supabase (opsional).
+## v2.6.0 (30 Des 2026) — Dropdown kelas: pilihan "Semua Kelas"
 
-## Alokasi Waktu (Kalender & Jadwal)
+Permintaan: hasil cetak tidak lagi per kelas, tetapi berlaku untuk semua kelas yang diajar.
 
-Sumber data hanya DUA dokumen, diunggah lewat satu panel:
+| Sebelum | Sesudah |
+|---|---|
+| Dropdown kelas hanya berisi satu rombel per pilihan | Ditambah opsi **Semua Kelas (N)** di dropdown header dan di dropdown "Tinjau Rombel" pada modul Alokasi Waktu |
+| Kalender, legenda, dan tabel hasil selalu memakai rombel yang sedang ditinjau | Mode Semua Kelas: kalender menandai gabungan hari mengajar semua kelas, legenda memuat rincian per kelas, tabel hasil berisi seluruh kelas, keterangan harian menyebut kelas yang belajar tiap tanggal |
+| Tombol "Tinjau Rincian" dan dropdown rombel di modul memanggil `switchRombel` yang **tidak pernah didefinisikan** | `switchRombel()` didefinisikan; keduanya kini berfungsi |
+| `changeActiveRombel` tidak mengenal mode gabungan | Menerima `__SEMUA__`; memilih satu kelas atau mengganti jenjang mematikan mode gabungan |
 
-1. **Kalender Pendidikan** -> tanggal mulai/selesai semester, hari libur, agenda tanpa KBM, tanggal STS & SAS.
-2. **Jadwal Pelajaran** -> hari mengajar & JP tiap kelas, kode guru Bahasa Inggris.
+Berkas: `index.html` (logika + render), `tests/alokasi-semua-kelas.test.mjs` (baru, 9 uji),
+`tests/ekstrak.mjs` (pemuat fungsi dari `index.html`).
 
-Jenis dokumen dikenali otomatis dari hasil baca, jadi tidak ada pilihan jenis yang perlu diisi.
-Keduanya menghasilkan **keterangan** yang dipakai Prota dan Promes (`keteranganAktif`).
+## v2.5.0 — Rombel otomatis & kalender multi-kelas
 
-### Hari libur otomatis
+- Grid jadwal disimpan (`alokasi[sem].gridJadwal`) sehingga rombel kelas lain bisa
+  dibuat tanpa mengunggah ulang PDF (`alokasiSinkronRombel`).
+- Kalender menandai hari mengajar kelas lain (indigo muda) + legenda warna lengkap.
+- `konfirmasiKelasBaru` + opsi "Buat rombel kelas lain yang diajar" di panel konfirmasi.
 
-Daftar libur diturunkan dari agenda kalender (`jenis = libur`). Tidak ada lagi isian
-"tambah libur" manual; tabel libur hanya bisa dibersihkan per baris (tombol Hapus).
+## v2.4.0 — Alokasi Waktu: satu dokumen unggah, libur otomatis
 
-### Rombel untuk kelas lain yang diajar
+- Satu tombol unggah untuk Kalender Pendidikan dan Jadwal Pelajaran; jenis dokumen
+  dikenali otomatis (`alokasiUnggahDok`, `gabungKonfirmasi`, `alokasiPanelUnggah`).
+- Isian libur manual dihapus (`alokasiTambahLibur`, `alokasiUbahLibur`,
+  `konfirmasiSetTambahan`); libur hanya terbaca dari kalender pendidikan.
+- Pembaca PDF tahan token pdf.js: pemecah token multi-kata (`pdfTokenKata`),
+  perapat kata kembar (`pdfTeksRapat`), penjaga tahun ganda (`pdfRentang`).
 
-Jadwal memuat semua kelas yang diajar guru (mis. kode 10 mengajar 9.B-9.G). Bila kelas itu
-belum punya rombel di aplikasi, hari mengajarnya tidak terbaca dan jurnal hanya berisi hari
-milik rombel yang kebetulan sudah ada (mis. hanya Rabu-Kamis). Panel konfirmasi kini
-menyediakan opsi (default AKTIF) **"Buat rombel kelas lain yang diajar"**; rombel baru dibuat
-di jenjang yang diizinkan dan langsung diisi hari mengajar dari jadwal.
+## v2.3.0 — Pemulihan data & label cadangan
 
-### Keterangan warna kalender
+- Label Drive di header jujur terhadap `driveSync.lastSync` / `lastError`
+  (`Tersimpan di Drive • jam`, `Belum pernah backup`, `Cadangan Drive gagal`,
+  `Mode Lokal`). Sebelumnya selalu "Terhubung" asal URL Apps Script terisi.
+- Modal Drive: peringatan bila belum ada cadangan + tautan berkas cadangan.
 
-Legenda lengkap tampil di bawah kalender: pertemuan Bahasa Inggris (indigo), kegiatan tanpa
-KBM (amber), libur (rose), Minggu/Sabtu tanpa jadwal (slate), hari efektif sekolah (putih),
-ditambah baris "Hari mengajar <rombel>" (Senin-Minggu dicek).
+## Keamanan
 
-Kotak indigo muda (bg-indigo-200) = hari mengajar kelas LAIN yang juga Anda ajar, sehingga
-kalender tidak terkesan hanya memuat dua hari saat rombel aktif hanya satu kelas. Daftar
-kelas lain diambil dari grid jadwal.
+- `Code.gs` dan `supabase/01_skema.sql` **tidak pernah** disalin ke `dist/`.
+  `scripts/build-static.mjs` menolak arsip unduhan yang memuat keduanya.
+- Semua teks dari PDF/berkas pengguna diloloskan lewat `escEd` sebelum masuk HTML
+  (termasuk `title` sel kalender).
 
-### Grid jadwal disimpan
+## Pekerjaan server yang belum terpasang
 
-Grid jadwal kini disimpan di data semester (`alokasi[sem].gridJadwal`, hanya kode/jam/sub).
-Efeknya: rombel kelas lain yang diajar dibuat otomatis saat modul Alokasi Waktu dibuka
-(`alokasiSinkronRombel`, idempoten) - guru TIDAK perlu mengunggah ulang jadwal. Untuk data
-lama yang belum punya `gridJadwal`, unggah sekali lagi berkas jadwal lalu tekan Terapkan.
+Reset sandbox berulang menghapus patch server; `Code.gs` dan `supabase/01_skema.sql`
+di arsip ini masih versi asli dari zip yang dikirim pemilik proyek. Yang belum ada:
 
-## Memulihkan data kelas (bila belum pernah mengunduh .json)
+- `Code.gs`: `clampFutureTs_` (pemangkas cap waktu masa depan), indeks revisi
+  `sync_index.json` + aksi `getSpaceStamp`, `serverTime` di `jsonResponse`,
+  penolakan kiriman siswa tanpa nama, penyaringan PIN pada `bersihkanUntukSiswa_`.
+- `supabase/01_skema.sql`: `pangkas_ts`, tabel `kelas_revisi` + pemicu `bump_revisi`
+  (sumber realtime), `jarak_nama` pengganti ekstensi `fuzzystrmatch`.
 
-Data kelas TIDAK memerlukan berkas JSON manual. Ada tiga lapis salinan:
+Tanpa patch itu aplikasi tetap berjalan: gerbang revisi klien turun ke penarikan
+penuh berkala, dan realtime Supabase belum aktif.
 
-1. Peramban perangkat ini: `localStorage` kunci `efn_master_permanent`. Jangan hapus data situs
-   dan jangan pakai mode penyamaran.
-2. Google Drive, otomatis: folder `English_For_Nusantara_Database_Permanen`, berkas
-   `teacher_<email>.json` (email dengan semua karakter selain a-z0-9 diganti `_`). Ditulis oleh
-   aksi `syncTeacherDriveBackup` setiap data berubah, saat keluar, saat tab disembunyikan, dan
-   diulang otomatis bila gagal (4 percobaan, jeda 15 detik x percobaan).
-3. Google Sheets di folder yang sama: tab `Data_Guru`, `Data_Siswa_Nilai`, `Data_Materi_Soal`,
-   ditambah tab rekap `Nilai_Guru` (kolom UH per TP, STS, ASAS, Remedial, Katrol, Nilai Akhir).
+## Temuan audit yang belum ditutup
 
-Cara memulihkan:
-
-- Perangkat lain: masuk sebagai guru dengan **email dan PIN yang sama** (nama berkas cadangan
-  memakai email, jadi email harus sama persis).
-- Di header portal guru klik tombol Drive, lalu pada modal "Sinkronisasi Google Drive":
-  - `Terakhir berhasil sinkron: ...` = bukti cadangan ada. Bila belum ada, tekan `Simpan ke Drive`.
-  - `Lihat file backup di Google Drive` membuka berkas JSON cadangan.
-  - `Pulihkan dari Drive` menarik cadangan dari Drive; `Unduh (.json)` / `Pulihkan (.json)`
-    untuk berkas manual.
-- Pemulihan MENGGABUNG, tidak menimpa: `mergeStudentRecords` memilih nilai dengan cap waktu `_ts`
-  paling baru, jadi data lokal yang lebih baru tidak hilang.
-- Label Drive di header kini jujur: `Tersimpan di Drive • HH.MM`, `Cadangan Drive gagal - periksa`,
-  atau `Belum pernah backup - tekan untuk sinkron`. Sebelumnya selalu `Google Drive Terhubung`
-  asal URL Apps Script terisi, sehingga belum tentu ada cadangan.
-
-## Server
-
-- `Code.gs` -> tempel di Apps Script, lalu Deploy > Manage deployments > Edit > Version: New version > Deploy.
-- `supabase/01_skema.sql` -> SQL Editor Supabase (aman dijalankan berulang).
-- `Code.gs` dan `01_skema.sql` TIDAK boleh diunggah ke repo/situs publik.
+F-01 (`loadTeacherDriveBackup`, `adminSync`, `redeemToken` tanpa pemeriksaan identitas),
+F-03 (kunci jawaban `ans` masih dikirim ke peramban siswa), F-04 (pembatasan percobaan
+login siswa bisa dilewati), F-07 (nama siswa dirender tanpa pelolosan di beberapa titik),
+F-08 (sesi guru Supabase diturunkan dari PIN 4 digit).

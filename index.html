@@ -3735,7 +3735,12 @@
 
             const selRombel = document.getElementById('sel-rombel');
             const gradeRombels = Object.values(sp.rombels).filter(rb => rb.grade === sp.activeGrade);
-            selRombel.innerHTML = gradeRombels.map(rb => `<option value="${rb.id}" class="text-navy" ${rb.id === r.id ? 'selected' : ''}>${rb.label}</option>`).join('');
+            const modeSemuaKelas = semuaKelasAktif(sp);
+            const jumlahRombel = Object.keys(sp.rombels || {}).length;
+            const opsiSemuaKelas = jumlahRombel > 1
+                ? `<option value="${SEMUA_KELAS_ID}" class="text-navy" ${modeSemuaKelas ? 'selected' : ''}>Semua Kelas (${jumlahRombel})</option>`
+                : '';
+            selRombel.innerHTML = opsiSemuaKelas + gradeRombels.map(rb => `<option value="${rb.id}" class="text-navy" ${!modeSemuaKelas && rb.id === r.id ? 'selected' : ''}>${rb.label}</option>`).join('');
 
             document.getElementById('sel-sem').value = sp.activeSemester;
 
@@ -3786,18 +3791,34 @@
             sp.selectedChapterIdx = 0;
             sp.selectedLkpdIdx = 0;
             sp.selectedExamKey = `UH-${getGradeTps(sp, newGrade)[0].code}`;
+            sp.alokasiSemuaKelas = false;
             persist();
             renderTeacherPortal();
         }
 
         function changeActiveRombel(rombelId) {
             const sp = getActiveSpace();
+            // Pilihan "Semua Kelas": kalender, keterangan, dan hasil cetak berlaku untuk SEMUA
+            // kelas yang diajar, bukan hanya rombel yang sedang ditinjau.
+            if (rombelId === SEMUA_KELAS_ID) {
+                sp.alokasiSemuaKelas = true;
+                persist();
+                renderTeacherPortal();
+                return;
+            }
             const r = sp.rombels[rombelId];
             if (!r || !getAllowedGrades(sp).includes(r.grade)) return;
+            sp.alokasiSemuaKelas = false;
             sp.activeRombelId = rombelId;
             sp.activeGrade = r.grade;
             persist();
             renderTeacherPortal();
+        }
+
+        // Dipakai tombol "Tinjau Rincian" dan dropdown rombel di modul Alokasi Waktu.
+        // Fungsi ini sebelumnya tidak terdefinisi, sehingga tombol/dropdown tidak berfungsi.
+        function switchRombel(rombelId) {
+            changeActiveRombel(rombelId);
         }
 
         function changeActiveSem(sem) {
@@ -6293,6 +6314,25 @@ function pdfJadwalGuru(grid, kode) {
             </div>`;
         }
 
+        // ---- Mode "Semua Kelas" ----
+        // Dropdown kelas punya pilihan "Semua Kelas" agar kalender, keterangan, dan hasil
+        // CETAK berlaku untuk seluruh kelas yang diajar, bukan per kelas.
+        const SEMUA_KELAS_ID = '__SEMUA__';
+
+        function semuaKelasAktif(sp) {
+            return !!(sp && sp.alokasiSemuaKelas) && Object.keys((sp && sp.rombels) || {}).length > 0;
+        }
+
+        // Keterangan (sesi, harian, TP) untuk satu rombel tertentu tanpa mengubah rombel
+        // aktif. Cache keterangan disimpan per rombel (kunci sem|rk), jadi aman dipanggil
+        // untuk semua rombel sekaligus.
+        function keteranganRombelUntuk(sp, rb) {
+            try {
+                const tmp = Object.assign({}, sp, { activeRombelId: rb.id, activeGrade: rb.grade });
+                return keteranganAktif(tmp);
+            } catch (e) { return null; }
+        }
+
         function renderAlokasiWaktu(sp) {
             const isFull = sp.activeSemester === 'ALL';
             const { sem, d } = alokasiData(sp);
@@ -6306,6 +6346,7 @@ function pdfJadwalGuru(grid, kode) {
             const activeRb = getActiveRombel(sp);
             const { hari: hariRb } = alokasiHariAktif(sp, d, activeRb);
             const semuaRombel = Object.values(sp.rombels || {});
+            const semuaKelas = semuaKelasAktif(sp);
             const judulKelasDiampu = semuaRombel.map(rb => rb.label).join(', ') || activeRb.label;
             const jenjangDiampu = [...new Set(semuaRombel.map(rb => rb.grade))].join(', ') || sp.activeGrade;
 
@@ -6388,9 +6429,21 @@ function pdfJadwalGuru(grid, kode) {
                 <td class="text-center ${!r.adaResmi ? 'text-slate-400' : (r.he === r.resmi.he && r.hl === r.resmi.hl ? 'text-emerald-700' : 'text-rose-700 font-bold')}">${!r.adaResmi ? '–' : (r.he - r.resmi.he === 0 && r.hl - r.resmi.hl === 0 ? 'Sama' : `HL ${r.hl - r.resmi.hl >= 0 ? '+' : ''}${r.hl - r.resmi.hl}, HE ${r.he - r.resmi.he >= 0 ? '+' : ''}${r.he - r.resmi.he}`)}</td>
             </tr>`).join('');
             const bulanKal = [[2026, 6], [2026, 7], [2026, 8], [2026, 9], [2026, 10], [2026, 11], [2027, 0], [2027, 1], [2027, 2], [2027, 3], [2027, 4], [2027, 5]];
-            const pelajaranSet = new Set(((k && k.sesi) || []).map(x => x.tgl));
+            // Mode "Semua Kelas": gabungan hari mengajar seluruh kelas yang diajar.
+            const ketSemuaKelas = semuaKelas
+                ? semuaRombel.map(rb => ({ rb, k: keteranganRombelUntuk(sp, rb) })).filter(x => x.k)
+                : [];
+            const pelajaranSet = new Set();
+            if (semuaKelas) ketSemuaKelas.forEach(x => (x.k.sesi || []).forEach(sx => pelajaranSet.add(sx.tgl)));
+            else ((k && k.sesi) || []).forEach(x => pelajaranSet.add(x.tgl));
             const liburTerpakai = (sp.activeSemester === 'ALL' ? [...(alokasiDataSem(sp, '1').libur || []), ...(alokasiDataSem(sp, '2').libur || [])] : (d.libur || [])).map(x => x.tgl);
-            const sabtuAktifKal = !!(hariRb.Sabtu && hariRb.Sabtu.aktif);
+            const hariGabungSemua = {};
+            if (semuaKelas) {
+                ALOK_HARI.forEach(h => {
+                    hariGabungSemua[h] = { aktif: semuaRombel.some(rb => { const hh = alokasiHariAktif(sp, d, rb).hari; return !!(hh[h] && hh[h].aktif); }) };
+                });
+            }
+            const sabtuAktifKal = semuaKelas ? !!(hariGabungSemua.Sabtu && hariGabungSemua.Sabtu.aktif) : !!(hariRb.Sabtu && hariRb.Sabtu.aktif);
             // Agenda tanpa KBM dari kalender ikut diwarnai agar cocok dengan legenda.
             const agendaSumber = isFull
                 ? [...(alokasiDataSem(sp, '1').agendaJenis || []), ...(alokasiDataSem(sp, '2').agendaJenis || [])]
@@ -6407,6 +6460,7 @@ function pdfJadwalGuru(grid, kode) {
             // Tanpa ini kalender terkesan hanya memuat 2 hari saat rombel aktif cuma satu kelas.
             const pelajaranLainSet = new Set();
             (function () {
+                if (semuaKelas) return;   // seluruh kelas sudah masuk pelajaranSet
                 const gj = d.gridJadwal;
                 if (!gj || !gj.grid) return;
                 const aktifKode = (gj.kode || []).map(String);
@@ -6438,19 +6492,52 @@ function pdfJadwalGuru(grid, kode) {
             const hariAktifTeks = ALOK_HARI.map(h => `${h} ${hariRb[h] && hariRb[h].aktif ? '✓' : '–'}`).join(' · ');
             const legendaKal = (() => {
                 const kotak = (cls, teks) => `<span class="inline-flex items-center gap-1.5"><span class="inline-block w-3.5 h-3.5 rounded border border-slate-300 ${cls}"></span>${escEd(teks)}</span>`;
+                const rincianKelas = semuaKelas
+                    ? `<div class="overflow-x-auto"><table class="doc-table text-[11px]">
+                        <thead><tr><th>Kelas</th><th>Hari mengajar</th><th class="text-center">JP/minggu</th><th class="text-center">Pertemuan</th></tr></thead>
+                        <tbody>${semuaRombel.map(rb => {
+                            const hh = alokasiHariAktif(sp, d, rb).hari;
+                            const aktifHari = ALOK_HARI.filter(h => hh[h] && hh[h].aktif);
+                            const jp = aktifHari.reduce((a, h) => a + (Number(hh[h].jp) || 0), 0);
+                            const kk = (ketSemuaKelas.find(x => x.rb.id === rb.id) || {}).k || null;
+                            return `<tr><td class="font-bold">${escEd(rb.label)}</td><td>${escEd(aktifHari.join(', ') || 'Belum dijadwalkan')}</td><td class="text-center">${jp} JP</td><td class="text-center">${kk ? kk.totalSesi : '-'}</td></tr>`;
+                        }).join('')}</tbody></table></div>`
+                    : '';
+                const barisHariGabung = ALOK_HARI.map(h => `${h} ${hariGabungSemua[h] && hariGabungSemua[h].aktif ? '✓' : '–'}`).join(' · ');
+                const catatanMode = semuaKelas
+                    ? `Mode <strong>Semua Kelas</strong>: kalender, keterangan, dan hasil cetak memuat seluruh kelas yang Anda ajar (${escEd(judulKelasDiampu)}). Pilih satu kelas di dropdown untuk kembali ke tampilan per kelas.`
+                    : `Hari mengajar <strong>${escEd(activeRb.label)}</strong>: ${escEd(hariAktifTeks)}. Pilih <strong>Semua Kelas</strong> di dropdown kelas agar kalender dan hasil cetak berlaku untuk semua kelas yang diajar.`;
                 return `<div class="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
-                    <p class="text-[11px] font-extrabold text-navy uppercase">Keterangan warna kalender</p>
+                    <p class="text-[11px] font-extrabold text-navy uppercase">Keterangan warna kalender${semuaKelas ? ' • Semua Kelas' : ''}</p>
                     <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-700">
-                        ${kotak('bg-indigo-500', 'Pertemuan Bahasa Inggris (' + activeRb.label + ')')}
-                        ${kotak('bg-indigo-200', 'Hari mengajar kelas lain yang Anda ajar')}
+                        ${kotak('bg-indigo-500', semuaKelas ? 'Pertemuan Bahasa Inggris (semua kelas yang Anda ajar)' : 'Pertemuan Bahasa Inggris (' + activeRb.label + ')')}
+                        ${semuaKelas ? '' : kotak('bg-indigo-200', 'Hari mengajar kelas lain yang Anda ajar')}
                         ${kotak('bg-amber-300', 'Kegiatan tanpa KBM')}
                         ${kotak('bg-rose-300', 'Libur kalender pendidikan')}
                         ${kotak('bg-slate-200', 'Minggu / Sabtu tanpa jadwal')}
                         ${kotak('bg-white', 'Hari efektif sekolah')}
                     </div>
-                    <p class="text-[11px] text-slate-600">Hari mengajar <strong>${escEd(activeRb.label)}</strong>: ${escEd(hariAktifTeks)}. Kalender selalu memakai rombel yang sedang ditinjau — pilih rombel lain di tabel "4. Hasil perhitungan" atau di "+ Tambah / Atur Kelas" untuk melihat hari mengajar kelas lainnya.</p>
+                    ${semuaKelas ? `<p class="text-[11px] text-slate-600">Hari mengajar gabungan semua kelas: ${escEd(barisHariGabung)}</p>${rincianKelas}` : ''}
+                    <p class="text-[11px] text-slate-600">${catatanMode}</p>
                 </div>`;
             })();
+
+            // Mode "Semua Kelas": satu tabel hasil untuk seluruh kelas yang diajar.
+            const tabelHasilSemuaKelas = semuaKelas
+                ? `<div class="overflow-x-auto"><table class="doc-table text-xs">
+                    <thead><tr><th>Kelas</th><th class="text-center">Hari mengajar</th><th class="text-center">Pertemuan</th><th class="text-center">JP tersedia</th><th class="text-center">JP kurikulum</th><th class="text-center">Status</th></tr></thead>
+                    <tbody>${semuaRombel.map(rb => {
+                        const hh = alokasiHariAktif(sp, d, rb).hari;
+                        const aktifHari = ALOK_HARI.filter(h => hh[h] && hh[h].aktif);
+                        const kk = (ketSemuaKelas.find(x => x.rb.id === rb.id) || {}).k || null;
+                        const jpTersedia = kk ? kk.totalJp : 0;
+                        const jpButuh = kk ? kk.jpKurikulum : 0;
+                        const status = !kk
+                            ? '<span class="text-slate-500">Keterangan belum ada</span>'
+                            : (jpTersedia >= jpButuh ? '<span class="text-emerald-700 font-bold">Tercukupi</span>' : `<span class="text-rose-700 font-bold">Kurang ${jpButuh - jpTersedia} JP</span>`);
+                        return `<tr><td class="font-bold">${escEd(rb.label)}</td><td class="text-center">${escEd(aktifHari.join(', ') || '-')}</td><td class="text-center">${kk ? kk.totalSesi : '-'}</td><td class="text-center">${jpTersedia}</td><td class="text-center">${jpButuh}</td><td class="text-center">${status}</td></tr>`;
+                    }).join('')}</tbody></table></div>`
+                : '';
 
             // Hasil
             let hasilHtml = '<p class="text-sm text-slate-500">Isi tanggal mulai dan selesai semester untuk menghitung hari efektif.</p>';
@@ -6598,15 +6685,19 @@ function pdfJadwalGuru(grid, kode) {
                             <p class="text-xs font-extrabold text-navy">4. Hasil perhitungan hari efektif &amp; JP (berlaku untuk semua kelas)</p>
                             ${semuaRombel.length > 1 ? `<div class="no-print flex items-center gap-1.5 text-xs">
                                 <span class="text-slate-500 font-semibold">Tinjau Rombel:</span>
-                                <select onchange="switchRombel(this.value)" class="border border-slate-300 rounded-lg px-2 py-1 bg-white font-bold text-navy">
-                                    ${semuaRombel.map(rb => `<option value="${rb.id}" ${rb.id === sp.activeRombelId ? 'selected' : ''}>${escEd(rb.label)} (Kelas ${escEd(rb.grade)})</option>`).join('')}
+                                <select onchange="switchRombel(this.value)" title="Pilih kelas atau Semua Kelas untuk hasil cetak gabungan" class="border border-slate-300 rounded-lg px-2 py-1 bg-white font-bold text-navy">
+                                    <option value="${SEMUA_KELAS_ID}" ${semuaKelas ? 'selected' : ''}>Semua Kelas (${semuaRombel.length})</option>
+                                    ${semuaRombel.map(rb => `<option value="${rb.id}" ${!semuaKelas && rb.id === sp.activeRombelId ? 'selected' : ''}>${escEd(rb.label)} (Kelas ${escEd(rb.grade)})</option>`).join('')}
                                 </select>
                             </div>` : ''}
                         </div>
+                        ${tabelHasilSemuaKelas}
                         ${hasilHtml}
                         ${mingguHtml ? `<p class="text-xs font-extrabold text-navy pt-2">Minggu efektif (${escEd(activeRb.label)})</p>${mingguHtml}` : ''}
                         ${tpTablesList ? `<p class="text-xs font-extrabold text-navy pt-2">Alokasi waktu per bab (Prota/Promes) — Semua Jenjang yang Diampu</p>${tpTablesList}` : ''}
-                        ${k ? renderKeteranganHarian(k) : '<p class="text-xs text-slate-500 mt-2">Keterangan harian belum ada. Unggah dan terapkan PDF kalender &amp; jadwal di atas untuk mengisinya otomatis.</p>'}
+                        ${semuaKelas && ketSemuaKelas.length
+                            ? renderKeteranganHarianGabungan(ketSemuaKelas)
+                            : (k ? renderKeteranganHarian(k) : '<p class="text-xs text-slate-500 mt-2">Keterangan harian belum ada. Unggah dan terapkan PDF kalender &amp; jadwal di atas untuk mengisinya otomatis.</p>')}
                     </div>
                 </div>`;
         }
@@ -6626,6 +6717,49 @@ function pdfJadwalGuru(grid, kode) {
                         <td class="text-center">${h.minggu}</td>
                         <td class="font-bold">${label[h.status] || h.status}</td>
                         <td>${escEd(h.ket)}</td>
+                    </tr>`).join('')}</tbody>
+                </table></div>
+            </div>`;
+        }
+
+        // Keterangan harian gabungan untuk mode "Semua Kelas": satu baris per tanggal dan
+        // kolom "Kelas" yang menyebut kelas mana saja belajar Bahasa Inggris hari itu.
+        function renderKeteranganHarianGabungan(daftar) {
+            const map = {};
+            (daftar || []).forEach(item => {
+                const rb = item.rb, k = item.k;
+                if (!k || !k.harian) return;
+                k.harian.forEach(h => {
+                    const e = map[h.tgl] || (map[h.tgl] = { tgl: h.tgl, hari: h.hari, minggu: h.minggu, status: 'efektif', ket: '', kelas: [] });
+                    if (h.minggu && !e.minggu) e.minggu = h.minggu;
+                    if (h.status === 'pelajaran') {
+                        if (e.status !== 'libur' && e.status !== 'agenda' && e.status !== 'akhirPekan') e.status = 'pelajaran';
+                        e.kelas.push(rb.label);
+                    } else if (h.status === 'libur' && e.status !== 'pelajaran') {
+                        e.status = 'libur'; e.ket = h.ket || e.ket;
+                    } else if (h.status === 'agenda' && e.status !== 'pelajaran' && e.status !== 'libur') {
+                        e.status = 'agenda'; e.ket = h.ket || e.ket;
+                    } else if (h.status === 'akhirPekan' && e.status !== 'pelajaran') {
+                        e.status = 'akhirPekan'; e.ket = h.ket || e.ket;
+                    }
+                });
+            });
+            const rows = Object.keys(map).sort().map(t => map[t]);
+            if (!rows.length) return '';
+            const warna = { pelajaran: 'bg-indigo-50 text-indigo-900', efektif: 'bg-emerald-50 text-emerald-900', libur: 'bg-rose-50 text-rose-900', agenda: 'bg-amber-50 text-amber-900', akhirPekan: 'bg-slate-100 text-slate-500' };
+            const label = { pelajaran: 'Pelajaran Inggris', efektif: 'Efektif', libur: 'Libur', agenda: 'Agenda (tanpa KBM)', akhirPekan: 'Akhir pekan' };
+            return `<div class="mt-3">
+                <p class="text-xs font-extrabold text-navy mb-1">Keterangan harian (semua kelas yang diajar)</p>
+                <div class="print-expand max-h-96 overflow-auto border border-slate-200 rounded-xl">
+                <table class="doc-table text-xs">
+                    <thead class="sticky top-0"><tr><th class="w-36">Tanggal</th><th class="w-20">Hari</th><th class="w-16">Minggu</th><th class="w-36">Status</th><th>Kelas yang belajar</th><th>Keterangan</th></tr></thead>
+                    <tbody>${rows.map(h => `<tr class="${warna[h.status] || ''}">
+                        <td class="font-bold">${fmtTglPendek(h.tgl)} ${h.tgl.slice(0, 4)}</td>
+                        <td>${h.hari}</td>
+                        <td class="text-center">${h.minggu}</td>
+                        <td class="font-bold">${label[h.status] || h.status}</td>
+                        <td class="font-bold">${escEd(h.kelas.join(', ') || '-')}</td>
+                        <td>${escEd(h.ket || '')}</td>
                     </tr>`).join('')}</tbody>
                 </table></div>
             </div>`;
