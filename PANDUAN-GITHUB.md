@@ -1,0 +1,84 @@
+# Panduan Deploy English For Nusantara ke GitHub Pages
+
+Arsip ini berisi situs statis siap saji. Semua berkas berada di **akar zip**, jadi
+begitu diekstrak, isi folder hasil ekstrak = akar situs (root repo).
+
+## Isi arsip
+
+| Berkas | Fungsi |
+|---|---|
+| `index.html` | Aplikasi utama (portal guru, siswa, admin). CSS dan JS menyatu di dalamnya. |
+| `belajar.html` | Materi belajar interaktif. Dibuka oleh `index.html` lewat iframe dan tautan. |
+| `banner.png` | Gambar pratinjau tautan (Open Graph) dan latar beranda. |
+| `og-image.jpg` | Gambar pratinjau saat tautan dibagikan di WhatsApp/media sosial. |
+| `.nojekyll` | Menonaktifkan pemrosesan Jekyll agar semua berkas tersaji apa adanya. |
+| `PANDUAN-GITHUB.md` | Berkas ini. |
+
+Catatan: `Code.gs` **tidak disertakan** di arsip ini. Itu kode server Google Apps
+Script, bukan berkas situs. Kalau diletakkan di root repo, GitHub Pages akan
+menyajikannya di `https://<user>.github.io/<repo>/Code.gs` sehingga logika server
+dan nama sumber data bisa dibaca publik. Simpan `Code.gs` hanya di Apps Script
+(ada di arsip `english-for-nusantara-backup-*.zip`).
+
+## Cara 1 - unggah lewat situs GitHub (paling cepat)
+
+1. Buat repositori baru, misalnya `english-for-nusantara`, status **Public**.
+2. Ekstrak zip ini ke satu folder di komputer.
+3. Di halaman repo, klik **Add file > Upload files**.
+4. Seret **semua berkas hasil ekstrak** (bukan foldernya) ke area unggah. Pastikan
+   `.nojekyll` ikut terbawa. Di Linux/macOS aktifkan tampilan berkas tersembunyi
+   (Ctrl+H) agar `.nojekyll` terlihat.
+5. Tulis pesan commit, lalu **Commit changes**.
+6. Buka **Settings > Pages**. Bagian **Build and deployment**:
+   - Source: **Deploy from a branch**
+   - Branch: **main**, folder **/ (root)**
+   - klik **Save**.
+7. Tunggu 1-3 menit. URL situs muncul di bagian atas halaman Pages:
+   `https://<nama-user>.github.io/<nama-repo>/`
+
+## Cara 2 - lewat Git di komputer
+
+```bash
+cd folder-hasil-ekstrak
+git init -b main
+git add .
+git add -f .nojekyll
+git commit -m "Deploy English For Nusantara"
+git remote add origin https://github.com/<nama-user>/<nama-repo>.git
+git push -u origin main
+```
+
+Lalu aktifkan Pages seperti langkah 6 di atas.
+
+## Setelah terbit - yang perlu dicek
+
+1. Buka `https://<nama-user>.github.io/<nama-repo>/` lalu masuk sebagai guru.
+2. Buka `https://<nama-user>.github.io/<nama-repo>/belajar.html` untuk memastikan
+   materi interaktif termuat (path di aplikasi semuanya relatif, jadi aman di
+   subfolder repo).
+3. Data aplikasi **tidak** tersimpan di GitHub. Semua data tetap dikirim ke URL
+   Apps Script yang tertanam di `index.html`, jadi tidak ada data siswa di repo
+   publik. Jangan pernah menaruh data siswa di repo ini.
+
+## Sinkronisasi dengan Apps Script
+
+`index.html` memanggil URL Apps Script (`/exec`) yang sudah tertanam sebagai
+`DEFAULT_GAS_URL`. Bila URL deployment berubah, ubah nilai itu di dalam
+`index.html` (cari `DEFAULT_GAS_URL`) atau isi lewat menu pengaturan aplikasi.
+
+Perbaikan sisi server hanya aktif setelah `Code.gs` di-deploy ulang di Apps Script:
+tempel seluruh isi `Code.gs`, **Simpan**, lalu **Deploy > Manage deployments > Edit
+> Version: New version > Deploy**. Jangan membuat deployment baru agar URL `/exec`
+tidak berubah.
+
+## Memperbarui situs
+
+Unggah ulang berkas yang berubah, commit, lalu tunggu 1-3 menit. GitHub Pages
+menyimpan cache beberapa menit; lakukan hard refresh (Ctrl+Shift+R) bila
+tampilan masih versi lama.
+
+## Catatan keamanan
+
+- Jangan menaruh `Code.gs`, token WhatsApp, atau data siswa di repo publik.
+- Situs statis ini tidak menyimpan kunci rahasia. Kunci `WA_API_KEY` dan token
+  `WA_TOKEN` disimpan di Script Properties Apps Script, bukan di kode.
