@@ -1,40 +1,50 @@
-# DEPLOY - English For Nusantara
+# Deploy English For Nusantara
 
-## A. Situs statis (GitHub Pages / hosting Cloud)
+Aplikasi terdiri atas dua halaman mandiri (`index.html`, `belajar.html`) + adapter Supabase,
+dengan backend Google Apps Script (`Code.gs`) dan database Supabase (opsional).
 
-1. `npm test` - 20 uji harus lulus.
-2. `npm run build` - menyalin `index.html`, `belajar.html`, aset, adapter Supabase, dan arsip
-   unduhan yang diizinkan ke `dist/`.
-3. Terbitkan isi `dist/`. Untuk GitHub Pages, ekstrak arsip siap-unggah lalu unggah seluruh
-   isinya ke akar repo (`PANDUAN-GITHUB.md`).
+## Alokasi Waktu (Kalender & Jadwal)
 
-`dist/` selalu dibersihkan lebih dulu, jadi berkas lama tidak ikut terbit. `Code.gs` dan
-`supabase/01_skema.sql` tidak pernah disalin ke `dist/`; build menolak arsip unduhan yang
-memuat keduanya.
+Sumber data hanya DUA dokumen, diunggah lewat satu panel:
 
-## B. Server Apps Script (`Code.gs`)
+1. **Kalender Pendidikan** -> tanggal mulai/selesai semester, hari libur, agenda tanpa KBM, tanggal STS & SAS.
+2. **Jadwal Pelajaran** -> hari mengajar & JP tiap kelas, kode guru Bahasa Inggris.
 
-1. Buka editor Apps Script, ganti seluruh isi `Code.gs`, **Simpan**.
-2. **Deploy > Manage deployments > Edit > Version: New version > Deploy** (jangan membuat
-   deployment baru, agar URL `/exec` tetap sama dan tidak perlu mengubah `DEFAULT_GAS_URL`).
-3. Token (`WA_TOKEN`, `WA_API_KEY`, `ADMIN_KEY`) disimpan di **Script Properties**, bukan di
-   kode.
+Jenis dokumen dikenali otomatis dari hasil baca, jadi tidak ada pilihan jenis yang perlu diisi.
+Keduanya menghasilkan **keterangan** yang dipakai Prota dan Promes (`keteranganAktif`).
 
-## C. Supabase (opsional)
+### Hari libur otomatis
 
-1. Jalankan `supabase/01_skema.sql` di **SQL Editor** (aman diulang).
-2. Isi `supabase-config.js` dengan Project URL dan publishable key.
-3. Periksa status koneksi di halaman login (lencana **Supabase**) atau di konsol:
-   `await efnCekSupabase()`. Rincian ada di `PANDUAN-SUPABASE.txt`.
-4. Jangan pernah menaruh kunci `sb_secret_...` / `service_role` di `supabase-config.js`.
+Daftar libur diturunkan dari agenda kalender (`jenis = libur`). Tidak ada lagi isian
+"tambah libur" manual; tabel libur hanya bisa dibersihkan per baris (tombol Hapus).
 
-## D. Perilaku sebelum dan sesudah
+### Rombel untuk kelas lain yang diajar
 
-| Keadaan | Sebelum | Sesudah |
-|---|---|---|
-| Jam perangkat siswa tertinggal | cap waktu `_ts` lebih kecil, hasil tugas kalah saat digabung sehingga tidak muncul di portal guru | jam diselaraskan ke server, `touchField` naik monoton |
-| Jam perangkat maju berjam-jam | data terkunci, suntingan guru selalu kalah | cap waktu dipangkas, suntingan guru menang |
-| Perubahan dari perangkat lain | tidak ada penanda revisi, polling selalu menarik data penuh | `getSpaceStamp` (revisi) lebih dulu, tarik penuh hanya bila berubah |
-| Hasil belajar interaktif siswa | tidak masuk tanda tangan data guru | `interaktif` ikut dalam tanda tangan |
-| Alokasi Waktu | dua tombol unggah, libur diisi manual, menerapkan satu dokumen menghapus yang lain | satu tombol unggah, jenis dikenali otomatis, libur terbaca otomatis, dokumen tidak saling menghapus |
-| PDF Alokasi Waktu | token multi-kata pdf.js dan teks kembar membuat hasil baca 0 agenda | token dipecah per kata dan kata kembar dibuang; kalender 73 agenda, jadwal 21 kelas / 34 kode guru |
+Jadwal memuat semua kelas yang diajar guru (mis. kode 10 mengajar 9.B-9.G). Bila kelas itu
+belum punya rombel di aplikasi, hari mengajarnya tidak terbaca dan jurnal hanya berisi hari
+milik rombel yang kebetulan sudah ada (mis. hanya Rabu-Kamis). Panel konfirmasi kini
+menyediakan opsi (default AKTIF) **"Buat rombel kelas lain yang diajar"**; rombel baru dibuat
+di jenjang yang diizinkan dan langsung diisi hari mengajar dari jadwal.
+
+### Keterangan warna kalender
+
+Legenda lengkap tampil di bawah kalender: pertemuan Bahasa Inggris (indigo), kegiatan tanpa
+KBM (amber), libur (rose), Minggu/Sabtu tanpa jadwal (slate), hari efektif sekolah (putih),
+ditambah baris "Hari mengajar <rombel>" (Senin-Minggu dicek).
+
+Kotak indigo muda (bg-indigo-200) = hari mengajar kelas LAIN yang juga Anda ajar, sehingga
+kalender tidak terkesan hanya memuat dua hari saat rombel aktif hanya satu kelas. Daftar
+kelas lain diambil dari grid jadwal.
+
+### Grid jadwal disimpan
+
+Grid jadwal kini disimpan di data semester (`alokasi[sem].gridJadwal`, hanya kode/jam/sub).
+Efeknya: rombel kelas lain yang diajar dibuat otomatis saat modul Alokasi Waktu dibuka
+(`alokasiSinkronRombel`, idempoten) - guru TIDAK perlu mengunggah ulang jadwal. Untuk data
+lama yang belum punya `gridJadwal`, unggah sekali lagi berkas jadwal lalu tekan Terapkan.
+
+## Server
+
+- `Code.gs` -> tempel di Apps Script, lalu Deploy > Manage deployments > Edit > Version: New version > Deploy.
+- `supabase/01_skema.sql` -> SQL Editor Supabase (aman dijalankan berulang).
+- `Code.gs` dan `01_skema.sql` TIDAK boleh diunggah ke repo/situs publik.

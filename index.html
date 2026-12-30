@@ -5254,6 +5254,73 @@ function pdfJadwalGuru(grid, kode) {
             return k.mode === 'semua' ? ['10', '11', '12', '17', '19'] : [String(k.kode)];
         }
 
+        // Kelas pada grid jadwal yang diajar guru ini (kode aktif) tetapi BELUM punya rombel
+        // di aplikasi. Tanpa rombel, hari mengajar kelas itu tidak terbaca sehingga jurnal
+        // mengajar hanya berisi hari milik rombel yang kebetulan sudah ada.
+        // Rombel untuk kelas yang diajar guru ini menurut grid jadwal yang TERSIMPAN.
+        // Dijalankan otomatis saat modul Alokasi Waktu dibuka, sehingga guru tidak perlu
+        // mengunggah ulang jadwal hanya karena rombel kelas lain belum ada: tanpa rombel,
+        // keterangan (dan karena itu jurnal, Prota, Promes) hanya terisi untuk kelas yang
+        // rombelnya sudah ada. Aman dipanggil berulang (idempoten).
+        function alokasiSinkronRombel(sp, d) {
+            const gj = d && d.gridJadwal;
+            if (!gj || !gj.grid) return [];
+            const aktifKode = (gj.kode || []).map(String);
+            if (!aktifKode.length) return [];
+            const boleh = getAllowedGrades(sp);
+            const kunciAda = new Set(Object.values(sp.rombels || {}).map(r => pdfKunciKelas(r.label)));
+            const dibuat = [];
+            Object.keys(gj.grid).forEach(kk => {
+                if (!kk || kunciAda.has(kk)) return;
+                const sel = gj.grid[kk] || {};
+                const diajar = ALOK_HARI.some(h => (sel[h] || []).some(c => aktifKode.includes(String(c.kode))));
+                if (!diajar) return;
+                const m = kk.match(/^([789])([a-z])$/);
+                if (!m) return;
+                const grade = ({ '7': 'VII', '8': 'VIII', '9': 'IX' })[m[1]];
+                if (!boleh.includes(grade)) return;
+                const sec = m[2].toUpperCase();
+                const id = grade + '-' + sec;
+                if (sp.rombels[id]) return;
+                const baru = buildDefaultRombel(grade, sec, sp.profile || {});
+                baru.dibuatAt = Date.now();
+                baru.journals = [];
+                sp.rombels[id] = baru;
+                if (sp.rombelHapus) delete sp.rombelHapus[id];
+                kunciAda.add(kk);
+                dibuat.push(baru.label);
+            });
+            return dibuat;
+        }
+
+        function konfirmasiKelasBaru(sp, k) {
+            const hasil = [];
+            const grid = (k && k.grid) || {};
+            const aktifKode = konfirmasiKodeAktif(k);
+            const boleh = getAllowedGrades(sp);
+            const kunciAda = new Set(Object.values(sp.rombels || {}).map(r => pdfKunciKelas(r.label)));
+            Object.keys(grid).forEach(kel => {
+                const kk = pdfKunciKelas(kel);
+                if (!kk || kunciAda.has(kk)) return;
+                const sel = grid[kel] || {};
+                const diajar = ALOK_HARI.some(h => (sel[h] || []).some(c => aktifKode.includes(String(c.kode))));
+                if (!diajar) return;
+                const m = kk.match(/^([789])([a-z])$/);
+                if (!m) return;
+                const grade = ({ '7': 'VII', '8': 'VIII', '9': 'IX' })[m[1]];
+                if (!boleh.includes(grade)) return;
+                const sec = m[2].toUpperCase();
+                kunciAda.add(kk);
+                hasil.push({ id: grade + '-' + sec, grade, section: sec, label: 'Kelas ' + grade + '-' + sec, kelasPdf: kel });
+            });
+            return hasil;
+        }
+
+        function konfirmasiSetBuatRombel(centang) {
+            if (state.alokasiKonfirmasi) state.alokasiKonfirmasi.buatRombel = !!centang;
+            renderWorkspace('alokasi-waktu');
+        }
+
         function konfirmasiBatal() {
             state.alokasiKonfirmasi = null;
             renderWorkspace('alokasi-waktu');
@@ -5308,10 +5375,42 @@ function pdfJadwalGuru(grid, kode) {
             if (adaJadwal) {
                 const aktifKode = konfirmasiKodeAktif(k);
                 const semuaBI = ['10', '11', '12', '17', '19'];
+                // Rombel untuk kelas lain yang diajar guru ini tetapi belum ada di aplikasi.
+                // Dinyalakan secara default; guru bisa mematikannya di panel konfirmasi.
+                if (k.buatRombel !== false) {
+                    konfirmasiKelasBaru(sp, k).forEach(x => {
+                        if (sp.rombels[x.id]) return;
+                        const baru = buildDefaultRombel(x.grade, x.section, sp.profile || {});
+                        baru.dibuatAt = Date.now();
+                        baru.journals = [];
+                        sp.rombels[baru.id] = baru;
+                        if (sp.rombelHapus) delete sp.rombelHapus[baru.id];
+                    });
+                }
                 // Nama kelas pada PDF (mis. "7.A") dan nama rombel aplikasi (mis. "Kelas 7-A")
                 // berbeda penulisan; keduanya disamakan lewat kunci "7a".
                 const petaGrid = {};
                 Object.keys(sumberGrid).forEach(kel => { petaGrid[pdfKunciKelas(kel)] = sumberGrid[kel]; });
+                // Simpan grid jadwal secara ringkas (kode + jam + sub saja) agar rombel
+                // kelas lain bisa dibuat kapan pun dan kalender bisa menandai hari
+                // mengajar kelas lain. Tanpa ini, grid hilang setelah Terapkan.
+                const gridRingkas = {};
+                Object.keys(petaGrid).forEach(kk => {
+                    const sel = petaGrid[kk] || {};
+                    const hariRingkas = {};
+                    ALOK_HARI.forEach(h => {
+                        const isi = (sel[h] || []).map(c => ({ kode: String(c.kode), jam: c.jam || '', sub: c.sub || '' }));
+                        if (isi.length) hariRingkas[h] = isi;
+                    });
+                    gridRingkas[kk] = hariRingkas;
+                });
+                d.gridJadwal = {
+                    kode: aktifKode.slice(),
+                    mode: k.mode || 'saya',
+                    nama: k.nama || '',
+                    dibacaPada: k.dibacaPada || new Date().toISOString(),
+                    grid: gridRingkas
+                };
                 Object.values(sp.rombels || {}).forEach(rb => {
                     const rk = alokasiRbKey(rb.label);
                     const hari = {};
@@ -5429,6 +5528,7 @@ function pdfJadwalGuru(grid, kode) {
             }).join('');
             const kelasGrid = Object.keys(k.grid).sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
             const hariLabel = ALOK_HARI;
+            const kelasBaru = konfirmasiKelasBaru(sp, k);
             const barisJadwal = kelasGrid.map(kel => {
                 const semuaBI = ['10', '11', '12', '17', '19'];
                 const aktif = konfirmasiKodeAktif(k);
@@ -5440,8 +5540,9 @@ function pdfJadwalGuru(grid, kode) {
                     if (bi.length) return `<span class="text-slate-400">guru lain: jam ${bi.map(c => c.jam).join(',')}</span>`;
                     return '<span class="text-slate-300">-</span>';
                 };
-                const rb = Object.values(sp.rombels || {}).find(r => r.label === kel);
-                return `<tr class="${rb ? 'bg-indigo-50/60' : ''}"><td class="font-bold text-xs">${escEd(kel)}${rb ? ' ✓' : ''}</td>${hariLabel.map(h => `<td class="text-center text-xs">${cell(h)}</td>`).join('')}</tr>`;
+                const rb = Object.values(sp.rombels || {}).find(r => pdfKunciKelas(r.label) === pdfKunciKelas(kel));
+                const akan = !rb && kelasBaru.some(x => x.kelasPdf === kel);
+                return `<tr class="${rb ? 'bg-indigo-50/60' : (akan ? 'bg-emerald-50/50' : '')}"><td class="font-bold text-xs">${escEd(kel)}${rb ? ' ✓' : (akan ? ' +' : '')}</td>${hariLabel.map(h => `<td class="text-center text-xs">${cell(h)}</td>`).join('')}</tr>`;
             }).join('');
             // Keterangan hasil baca PDF: judul dokumen, ringkasan, catatan PDF, daftar kode guru
             const kGuru = Object.keys(k.guru || {}).sort((a, b) => Number(a) - Number(b));
@@ -5488,6 +5589,10 @@ function pdfJadwalGuru(grid, kode) {
                             </select>
                             <label class="font-bold">Kode guru Anda</label>
                             <input type="text" value="${escEd(k.kode)}" onchange="konfirmasiSetKode(this.value)" class="w-16 border border-slate-300 rounded-lg px-2 py-1 bg-white text-center font-bold">
+                            <label class="inline-flex items-center gap-1.5 text-[11px] font-bold" title="Rombel untuk kelas lain yang Anda ajar di jadwal dibuat otomatis agar hari mengajar & jurnalnya terbaca.">
+                                <input type="checkbox" ${k.buatRombel !== false ? 'checked' : ''} onchange="konfirmasiSetBuatRombel(this.checked)">
+                                Buat rombel kelas lain yang diajar (${kelasBaru.length})
+                            </label>
                             <button type="button" onclick="konfirmasiBatal()" class="bg-white border border-slate-300 font-extrabold px-3 py-1.5 rounded-xl cursor-pointer">Batal</button>
                             <button type="button" onclick="konfirmasiTerapkan()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold px-3 py-1.5 rounded-xl cursor-pointer">✅ Terapkan ${k.sem === 'ALL' ? 'ke Semester 1 & 2' : 'ke Semester ' + k.sem}</button>
                         </div>
@@ -5511,7 +5616,7 @@ function pdfJadwalGuru(grid, kode) {
                                 <p class="text-xs font-extrabold text-navy mb-1">3. Jadwal per kelas (grid) — jam Bahasa Inggris guru kode ${escEd(k.kode)} (hijau); guru lain abu-abu</p>
                                 <div class="max-h-72 overflow-y-auto border border-slate-200 rounded-lg">
                                 <table class="doc-table text-xs"><thead><tr><th>Kelas</th>${hariLabel.map(h => `<th class="text-center">${h}</th>`).join('')}</tr></thead><tbody>${barisJadwal}</tbody></table></div>
-                                <p class="text-[10px] text-slate-500 mt-1">Kelas bertanda ✓ adalah rombel Anda dan akan diisi jadwalnya. Rincian dokumen dapat berbeda dari grid; grid yang dipakai.</p>
+                                <p class="text-[10px] text-slate-500 mt-1">Tanda ✓ = rombel sudah ada (diisi jadwalnya).${kelasBaru.length ? ` Tanda + = akan dibuat rombelnya otomatis (${escEd(kelasBaru.map(x => x.label + ' ← ' + x.kelasPdf).join(', '))})${k.buatRombel === false ? ' — DIMATIKAN, centang opsinya bila ingin dibuat' : ''}.` : ''} Rincian dokumen dapat berbeda dari grid; grid yang dipakai.</p>
                             </div>
                         </div>
                     </div>
@@ -6146,10 +6251,11 @@ function pdfJadwalGuru(grid, kode) {
         }
 
         // Kalender bulanan: tanggal diberi warna sesuai status (libur, akhir pekan, pelajaran, efektif)
-        function renderKalenderBulan(bulanTahun, kelas, pelajaranSet, liburSet) {
+        function renderKalenderBulan(bulanTahun, kelas, pelajaranSet, liburSet, agendaMap, sabtuAktif, pelajaranLain) {
             const [y, m] = bulanTahun;
             const nama = new Date(y, m, 1).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
             const libur = liburSet || new Set();
+            const agenda = agendaMap || {};
             const awal = new Date(y, m, 1).getDay();
             const last = new Date(y, m + 1, 0).getDate();
             const cells = [];
@@ -6157,11 +6263,15 @@ function pdfJadwalGuru(grid, kode) {
             for (let dd = 1; dd <= last; dd++) {
                 const t = new Date(y, m, dd);
                 const ymd = alokasiYmd(t);
-                let cls = 'bg-white text-slate-800', tip = 'Hari efektif';
+                const ag = agenda[ymd];
+                let cls = 'bg-white text-slate-800', tip = 'Hari efektif sekolah';
                 if (t.getDay() === 0) { cls = 'bg-slate-200 text-slate-500'; tip = 'Hari Minggu'; }
-                else if (libur.has(ymd)) { cls = 'bg-rose-300 text-rose-950 font-black'; tip = 'Libur'; }
+                else if (libur.has(ymd)) { cls = 'bg-rose-300 text-rose-950 font-black'; tip = 'Libur (kalender pendidikan)'; }
                 else if (pelajaranSet && pelajaranSet.has(ymd)) { cls = 'bg-indigo-500 text-white font-black'; tip = 'Pertemuan Bahasa Inggris'; }
-                cells.push(`<td class="${cls} text-center border border-slate-200 p-0.5" title="${tip}">${dd}</td>`);
+                else if (pelajaranLain && pelajaranLain.has(ymd)) { cls = 'bg-indigo-200 text-indigo-950 font-bold'; tip = 'Hari mengajar kelas lain yang Anda ajar'; }
+                else if (ag && ag.jenis === 'tanpaKBM') { cls = 'bg-amber-300 text-amber-950 font-black'; tip = 'Tanpa KBM: ' + ag.ket; }
+                else if (t.getDay() === 6 && sabtuAktif === false) { cls = 'bg-slate-200 text-slate-500'; tip = 'Hari Sabtu tanpa jadwal sekolah'; }
+                cells.push(`<td class="${cls} text-center border border-slate-200 p-0.5" title="${escEd(tip)}">${dd}</td>`);
             }
             while (cells.length % 7 !== 0) cells.push('<td></td>');
             const baris = [];
@@ -6175,6 +6285,13 @@ function pdfJadwalGuru(grid, kode) {
         function renderAlokasiWaktu(sp) {
             const isFull = sp.activeSemester === 'ALL';
             const { sem, d } = alokasiData(sp);
+            // Rombel kelas lain yang diajar guru ini dibuat otomatis dari jadwal tersimpan,
+            // supaya keterangan/jurnal/Prota/Promes tidak hanya memuat satu kelas.
+            const rombelBaru = alokasiSinkronRombel(sp, d);
+            if (rombelBaru.length) {
+                try { persist(true); } catch (e) { /* abaikan */ }
+                try { showToast('Rombel dibuat otomatis dari jadwal: ' + rombelBaru.join(', ')); } catch (e) { /* abaikan */ }
+            }
             const activeRb = getActiveRombel(sp);
             const { hari: hariRb } = alokasiHariAktif(sp, d, activeRb);
             const semuaRombel = Object.values(sp.rombels || {});
@@ -6262,7 +6379,67 @@ function pdfJadwalGuru(grid, kode) {
             const bulanKal = [[2026, 6], [2026, 7], [2026, 8], [2026, 9], [2026, 10], [2026, 11], [2027, 0], [2027, 1], [2027, 2], [2027, 3], [2027, 4], [2027, 5]];
             const pelajaranSet = new Set(((k && k.sesi) || []).map(x => x.tgl));
             const liburTerpakai = (sp.activeSemester === 'ALL' ? [...(alokasiDataSem(sp, '1').libur || []), ...(alokasiDataSem(sp, '2').libur || [])] : (d.libur || [])).map(x => x.tgl);
-            const gridKal = bulanKal.map(bk => renderKalenderBulan(bk, null, pelajaranSet, new Set(liburTerpakai))).join('');
+            const sabtuAktifKal = !!(hariRb.Sabtu && hariRb.Sabtu.aktif);
+            // Agenda tanpa KBM dari kalender ikut diwarnai agar cocok dengan legenda.
+            const agendaSumber = isFull
+                ? [...(alokasiDataSem(sp, '1').agendaJenis || []), ...(alokasiDataSem(sp, '2').agendaJenis || [])]
+                : (d.agendaJenis || []);
+            const agendaMap = {};
+            agendaSumber.forEach(a => {
+                if (!a || !a.tgl0) return;
+                const t0 = new Date(a.tgl0 + 'T00:00:00');
+                const t1 = new Date((a.tgl1 || a.tgl0) + 'T00:00:00');
+                if (isNaN(t0) || isNaN(t1)) return;
+                for (let t = new Date(t0); t <= t1; t.setDate(t.getDate() + 1)) agendaMap[alokasiYmd(t)] = { jenis: a.jenis, ket: a.ket || '' };
+            });
+            // Hari mengajar kelas LAIN yang juga diajar guru ini (dari grid jadwal tersimpan).
+            // Tanpa ini kalender terkesan hanya memuat 2 hari saat rombel aktif cuma satu kelas.
+            const pelajaranLainSet = new Set();
+            (function () {
+                const gj = d.gridJadwal;
+                if (!gj || !gj.grid) return;
+                const aktifKode = (gj.kode || []).map(String);
+                const kunciAktif = pdfKunciKelas(activeRb.label);
+                const liburSet = new Set(liburTerpakai);
+                const tanpaKbmSet = new Set(Object.keys(agendaMap).filter(t => agendaMap[t] && agendaMap[t].jenis === 'tanpaKBM'));
+                const namaHari = { 1: 'Senin', 2: 'Selasa', 3: 'Rabu', 4: 'Kamis', 5: 'Jumat', 6: 'Sabtu' };
+                const rentang = isFull
+                    ? [[alokasiDataSem(sp, '1').mulai, alokasiDataSem(sp, '1').selesai], [alokasiDataSem(sp, '2').mulai, alokasiDataSem(sp, '2').selesai]]
+                    : [[d.mulai, d.selesai]];
+                Object.keys(gj.grid).forEach(kk => {
+                    if (kk === kunciAktif) return;
+                    const sel = gj.grid[kk] || {};
+                    const aktifHari = ALOK_HARI.filter(h => (sel[h] || []).some(c => aktifKode.includes(String(c.kode))));
+                    if (!aktifHari.length) return;
+                    rentang.forEach(([a, b]) => {
+                        if (!a || !b) return;
+                        for (let t = new Date(a + 'T00:00:00'); t <= new Date(b + 'T00:00:00'); t.setDate(t.getDate() + 1)) {
+                            const nm = namaHari[t.getDay()];
+                            if (!nm || !aktifHari.includes(nm)) continue;
+                            const ymd = alokasiYmd(t);
+                            if (liburSet.has(ymd) || tanpaKbmSet.has(ymd)) continue;
+                            pelajaranLainSet.add(ymd);
+                        }
+                    });
+                });
+            })();
+            const gridKal = bulanKal.map(bk => renderKalenderBulan(bk, null, pelajaranSet, new Set(liburTerpakai), agendaMap, sabtuAktifKal, pelajaranLainSet)).join('');
+            const hariAktifTeks = ALOK_HARI.map(h => `${h} ${hariRb[h] && hariRb[h].aktif ? '✓' : '–'}`).join(' · ');
+            const legendaKal = (() => {
+                const kotak = (cls, teks) => `<span class="inline-flex items-center gap-1.5"><span class="inline-block w-3.5 h-3.5 rounded border border-slate-300 ${cls}"></span>${escEd(teks)}</span>`;
+                return `<div class="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                    <p class="text-[11px] font-extrabold text-navy uppercase">Keterangan warna kalender</p>
+                    <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-700">
+                        ${kotak('bg-indigo-500', 'Pertemuan Bahasa Inggris (' + activeRb.label + ')')}
+                        ${kotak('bg-indigo-200', 'Hari mengajar kelas lain yang Anda ajar')}
+                        ${kotak('bg-amber-300', 'Kegiatan tanpa KBM')}
+                        ${kotak('bg-rose-300', 'Libur kalender pendidikan')}
+                        ${kotak('bg-slate-200', 'Minggu / Sabtu tanpa jadwal')}
+                        ${kotak('bg-white', 'Hari efektif sekolah')}
+                    </div>
+                    <p class="text-[11px] text-slate-600">Hari mengajar <strong>${escEd(activeRb.label)}</strong>: ${escEd(hariAktifTeks)}. Kalender selalu memakai rombel yang sedang ditinjau — pilih rombel lain di tabel "4. Hasil perhitungan" atau di "+ Tambah / Atur Kelas" untuk melihat hari mengajar kelas lainnya.</p>
+                </div>`;
+            })();
 
             // Hasil
             let hasilHtml = '<p class="text-sm text-slate-500">Isi tanggal mulai dan selesai semester untuk menghitung hari efektif.</p>';
@@ -6403,7 +6580,7 @@ function pdfJadwalGuru(grid, kode) {
                             <thead><tr><th>Bulan</th><th>HK</th><th>HM</th><th>HL</th><th>HE</th><th>Resmi (HK/HM/HL/HE)</th><th>Keterangan</th></tr></thead>
                             <tbody>${rekapBaris}</tbody></table></div>
                         <div class="grid grid-cols-2 md:grid-cols-4 gap-3">${gridKal}</div>
-                        <p class="text-[10px] text-slate-500">Kotak indigo = pertemuan Bahasa Inggris (${escEd(activeRb.label)}); merah muda = libur; abu-abu = Minggu.</p>
+                        ${legendaKal}
                     </div>
                     <div class="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
                         <div class="flex flex-wrap items-center justify-between gap-2">
