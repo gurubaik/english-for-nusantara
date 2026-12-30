@@ -4747,27 +4747,26 @@ function pdfJadwalGuru(grid, kode) {
             return {
                 nama: '', dibacaPada: new Date().toISOString(),
                 sem: 'ALL', kode: '10', mode: 'saya',
-                agenda: [], rekap: [], grid: {}, tambahan: '', guru: {},
+                agenda: [], rekap: [], grid: {}, guru: {},
                 judul: '', catatan: [],
                 berkas: { kalender: alokasiSlotKosong(), jadwal: alokasiSlotKosong() }
             };
         }
 
-        // Gabungkan hasil baca satu dokumen ke paket konfirmasi yang sedang aktif.
-        function gabungKonfirmasi(kunci, baca, file) {
+        // Gabungkan hasil baca satu berkas ke paket konfirmasi yang sedang aktif.
+        // Jenis dokumen dikenali OTOMATIS dari hasil baca: ada agenda -> kalender,
+        // ada grid -> jadwal. Tidak ada parameter jenis, jadi tombol unggah cukup satu,
+        // dan slot yang tidak terbaca tidak pernah dihapus.
+        function gabungKonfirmasi(baca, file) {
             const adaAgenda = !!(baca && baca.agenda && baca.agenda.length);
             const adaGrid = !!(baca && baca.grid && Object.keys(baca.grid).length);
             const k = state.alokasiKonfirmasi || alokasiPaketKosong();
             k.berkas = k.berkas || { kalender: alokasiSlotKosong(), jadwal: alokasiSlotKosong() };
-            const tanda = pesan => ({ nama: file.name, ada: true, terbaca: adaAgenda || adaGrid, pesan });
             const pesan = adaAgenda && adaGrid ? 'Kalender + jadwal terbaca dari PDF yang sama'
-                : (adaAgenda ? 'Kalender terbaca' : (adaGrid ? 'Jadwal terbaca' : 'Teks tidak dikenali sebagai kalender atau jadwal'));
-            k.berkas[kunci === 'jadwal' ? 'jadwal' : 'kalender'] = tanda(pesan);
+                : (adaAgenda ? 'Kalender terbaca' : 'Jadwal terbaca');
             // Satu PDF bisa memuat kalender DAN jadwal sekaligus: tandai keduanya.
-            if (adaAgenda && adaGrid) {
-                k.berkas.kalender = tanda(pesan);
-                k.berkas.jadwal = tanda(pesan);
-            }
+            if (adaAgenda) k.berkas.kalender = { nama: file.name, ada: true, terbaca: true, pesan };
+            if (adaGrid) k.berkas.jadwal = { nama: file.name, ada: true, terbaca: true, pesan };
             // Kalender -> agenda, rekap resmi, judul, catatan
             if (adaAgenda) {
                 k.agenda = baca.agenda;
@@ -4787,13 +4786,14 @@ function pdfJadwalGuru(grid, kode) {
             return k;
         }
 
-        // Unggah satu dokumen sumber. PDF dibaca teksnya; gambar hanya diarsipkan.
-        async function alokasiUnggahDok(ev, kunci) {
+        // Unggah satu panel untuk SEMUA dokumen sumber: alokasiUnggahDok(event).
+        // Jenis dokumen (kalender, jadwal, atau keduanya) dikenali otomatis dari hasil
+        // baca, sehingga tidak ada pilihan jenis yang harus diisi pengguna. PDF dibaca
+        // teksnya; gambar hanya diarsipkan ke slot yang masih kosong.
+        async function alokasiUnggahDok(ev) {
             const file = ev.target.files && ev.target.files[0];
             ev.target.value = '';
             if (!file) return;
-            const jenisDok = kunci === 'jadwal' ? 'jadwal' : 'kalender';
-            const info = ALOK_DOK[jenisDok];
             const pdf = /pdf$/i.test(file.name) || file.type === 'application/pdf';
             const gambar = /^image\//i.test(file.type || '') || /\.(jpe?g|png)$/i.test(file.name);
             if (!pdf && !gambar) { showToast('Pilih berkas PDF, JPG, atau PNG.'); return; }
@@ -4808,11 +4808,12 @@ function pdfJadwalGuru(grid, kode) {
                         r.onerror = () => rej(new Error('Gagal membaca berkas.'));
                         r.readAsDataURL(file);
                     });
-                    d[jenisDok] = { name: file.name, type: file.type, dataUrl };
+                    const kunciArsip = !d.kalender ? 'kalender' : (!d.jadwal ? 'jadwal' : 'kalender');
+                    d[kunciArsip] = { name: file.name, type: file.type, dataUrl };
                     alokasiSegarkan(sp, sem === '1' ? ['1', '2'] : [sem]);
                     persist();
                     renderWorkspace('alokasi-waktu');
-                    showToast(`${info.label} disimpan sebagai arsip. Teks gambar tidak bisa dibaca — unggah versi PDF-nya agar keterangan terisi otomatis.`);
+                    showToast(`Berkas diarsipkan pada ${ALOK_DOK[kunciArsip].label}. Teks gambar tidak bisa dibaca — unggah versi PDF-nya agar keterangan terisi otomatis.`);
                 } catch (e) {
                     showToast('Gagal membaca berkas: ' + e.message);
                 }
@@ -4828,10 +4829,13 @@ function pdfJadwalGuru(grid, kode) {
                     showToast('Teks PDF tidak dikenali sebagai kalender pendidikan atau jadwal pelajaran.');
                     return;
                 }
-                const k = gabungKonfirmasi(jenisDok, baca, file);
+                const k = gabungKonfirmasi(baca, file);
                 // PDF tidak disimpan sebagai dataUrl: berkasnya besar dan data ikut tersinkron.
                 // Yang disimpan hanya keterangan berkasnya; pratinjau memakai berkas yang baru dibaca.
-                d[jenisDok] = { name: file.name, type: 'application/pdf', ukuran: file.size, tanpaData: true };
+                // Arsip mengikuti jenis yang terbaca, sehingga satu berkas tidak menimpa yang lain.
+                const arsip = { name: file.name, type: 'application/pdf', ukuran: file.size, tanpaData: true };
+                if (adaAgenda) d.kalender = Object.assign({}, arsip);
+                if (adaGrid) d.jadwal = Object.assign({}, arsip);
                 if (window.efnPdfUrl) URL.revokeObjectURL(window.efnPdfUrl);
                 window.efnPdfUrl = URL.createObjectURL(file);
                 renderWorkspace('alokasi-waktu');
@@ -5250,21 +5254,15 @@ function pdfJadwalGuru(grid, kode) {
             return k.mode === 'semua' ? ['10', '11', '12', '17', '19'] : [String(k.kode)];
         }
 
-        function konfirmasiSetTambahan(nilai) {
-            if (state.alokasiKonfirmasi) state.alokasiKonfirmasi.tambahan = nilai;
-            renderWorkspace('alokasi-waktu');
-        }
-
         function konfirmasiBatal() {
             state.alokasiKonfirmasi = null;
             renderWorkspace('alokasi-waktu');
         }
 
-        // Rekap libur per bulan dari agenda (jenis libur) + tanggal tambahan, dibandingkan rekap resmi
+        // Rekap libur per bulan dari agenda kalender (jenis libur), dibandingkan rekap resmi
         function konfirmasiRekapCek(k) {
             const liburSet = new Set();
             k.agenda.filter(a => a.jenis === 'libur' && a.sem === k.sem).forEach(a => pdfTanggalAgenda(a).forEach(t => liburSet.add(t)));
-            k.tambahan.split(/[,\s]+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)).forEach(t => liburSet.add(t));
             const perBulan = {};
             liburSet.forEach(t => {
                 const d = new Date(t + 'T00:00:00');
@@ -5287,10 +5285,9 @@ function pdfJadwalGuru(grid, kode) {
             if (adaKalender) {
                 const liburSet = new Set();
                 kaSem.filter(a => a.jenis === 'libur').forEach(a => pdfTanggalAgenda(a).forEach(t => liburSet.add(t)));
-                String(k.tambahan || '').split(/[,\s]+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)).forEach(t => liburSet.add(t));
                 d.libur = Array.from(liburSet).sort().map(t => {
                     const row = kaSem.find(a => a.jenis === 'libur' && t >= a.t0 && t <= a.t1);
-                    return { tgl: t, ket: row ? row.ket : 'Libur tambahan (dari konfirmasi)' };
+                    return { tgl: t, ket: row ? row.ket : 'Libur (kalender pendidikan)' };
                 });
                 d.agendaPdf = kaSem.filter(a => a.jenis === 'tanpaKBM').map(a => [a.t0, a.t1, a.ket]);
                 d.agendaJenis = kaSem.map(a => ({ tgl0: a.t0, tgl1: a.t1, ket: a.ket, jenis: a.jenis }));
@@ -5509,8 +5506,6 @@ function pdfJadwalGuru(grid, kode) {
                             <div>
                                 <p class="text-xs font-extrabold text-navy mb-1">2. Cek libur per bulan terhadap rekap resmi (HL)</p>
                                 <table class="doc-table text-xs"><thead><tr><th>Bulan</th><th>HL resmi</th><th>HL terbaca</th><th>Selisih</th></tr></thead><tbody>${rekapBaris}</tbody></table>
-                                <label class="block text-[11px] font-bold mt-2">Tanggal libur tambahan (YYYY-MM-DD, pisah koma), mis. tanggal yang belum terbaca di agenda:</label>
-                                <input type="text" value="${escEd(k.tambahan)}" onchange="konfirmasiSetTambahan(this.value)" placeholder="2026-07-01, 2026-07-02" class="w-full border border-slate-300 rounded-lg px-2 py-1 text-xs bg-white">
                             </div>
                             <div>
                                 <p class="text-xs font-extrabold text-navy mb-1">3. Jadwal per kelas (grid) — jam Bahasa Inggris guru kode ${escEd(k.kode)} (hijau); guru lain abu-abu</p>
@@ -5548,25 +5543,31 @@ function pdfJadwalGuru(grid, kode) {
             return baris.join('');
         }
 
-        // Satu kartu unggah per dokumen sumber (kalender / jadwal).
-        function alokasiSlotDok(sp, d, kunci) {
-            const info = ALOK_DOK[kunci];
+        // Satu panel unggah untuk SEMUA dokumen sumber. Hanya ada satu tombol berkas;
+        // jenis dokumen dikenali otomatis, jadi tidak ada pilihan jenis untuk pengguna.
+        function alokasiPanelUnggah(sp, d) {
             const k = state.alokasiKonfirmasi;
-            const st = k && k.berkas ? (k.berkas[kunci] || alokasiSlotKosong()) : null;
-            const f = d[kunci];
-            const hasil = kunci === 'kalender'
-                ? (k && k.agenda.length ? `${k.agenda.length} agenda • ${(k.rekap || []).length} baris rekap bulanan` : '')
-                : (k && Object.keys(k.grid || {}).length ? `${Object.keys(k.grid).length} kelas • ${Object.keys(k.guru || {}).length} kode guru` : '');
-            const status = st && st.ada
-                ? `<span class="font-bold ${st.terbaca ? 'text-emerald-700' : 'text-amber-700'}">${st.terbaca ? '✓' : '⚠'} ${escEd(st.nama)} — ${escEd(st.pesan)}</span>`
-                : (f ? `<span class="text-slate-600">Tersimpan: ${escEd(f.name)}${f.tanpaData ? ' (PDF, tidak disimpan di data)' : ''}</span>` : '<span class="text-slate-500">Belum ada berkas.</span>');
-            return `<div class="border border-slate-200 rounded-xl p-3 space-y-2 bg-slate-50">
-                <p class="text-xs font-extrabold text-navy">${info.ikon} ${escEd(info.label)}</p>
-                <p class="text-[11px] text-slate-600">Menghasilkan: ${escEd(info.hasil)}.</p>
-                <p class="text-[11px]">${status}</p>
+            const barisDok = ['kalender', 'jadwal'].map(kunci => {
+                const info = ALOK_DOK[kunci];
+                const st = k && k.berkas ? (k.berkas[kunci] || alokasiSlotKosong()) : null;
+                const f = (d || {})[kunci];
+                const status = st && st.ada
+                    ? `<span class="font-bold ${st.terbaca ? 'text-emerald-700' : 'text-amber-700'}">${st.terbaca ? '✓' : '⚠'} ${escEd(st.nama)} — ${escEd(st.pesan)}</span>`
+                    : (f ? `<span class="text-slate-600">Tersimpan: ${escEd(f.name)}${f.tanpaData ? ' (PDF, tidak disimpan di data)' : ''}</span>` : '<span class="text-slate-500">Belum ada.</span>');
+                return `<li class="text-[11px]"><span class="font-bold text-navy">${info.ikon} ${escEd(info.label)}</span> — ${status}<br><span class="text-slate-500">Menghasilkan: ${escEd(info.hasil)}.</span></li>`;
+            }).join('');
+            const hasil = k
+                ? [k.agenda && k.agenda.length ? `${k.agenda.length} agenda` : '',
+                   k.grid && Object.keys(k.grid).length ? `${Object.keys(k.grid).length} kelas` : '',
+                   k.guru && Object.keys(k.guru).length ? `${Object.keys(k.guru).length} kode guru` : ''].filter(Boolean).join(' • ')
+                : '';
+            return `<div class="border border-slate-200 rounded-xl p-3 space-y-2 bg-slate-50 no-print">
+                <p class="text-xs font-extrabold text-navy">📥 Unggah Kalender Pendidikan / Jadwal Pelajaran</p>
+                <p class="text-[11px] text-slate-600">Cukup satu tombol: pilih berkasnya (PDF, JPG, atau PNG). <strong>Jenisnya dikenali otomatis</strong> — satu PDF boleh memuat kalender dan jadwal sekaligus, dan berkas kedua bisa ditambahkan kemudian tanpa menghapus hasil yang pertama.</p>
+                <ul class="space-y-1">${barisDok}</ul>
                 ${hasil ? `<p class="text-[11px] text-indigo-800 font-bold">Terbaca: ${escEd(hasil)}</p>` : ''}
-                <label class="no-print inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold px-3 py-1.5 rounded-xl cursor-pointer">⬆ Unggah PDF / JPG / PNG
-                    <input type="file" accept="application/pdf,image/jpeg,image/png" class="hidden" onchange="alokasiUnggahDok(event,'${kunci}')">
+                <label class="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold px-3 py-1.5 rounded-xl cursor-pointer">⬆ Unggah berkas
+                    <input type="file" accept="application/pdf,image/jpeg,image/png" class="hidden" onchange="alokasiUnggahDok(event)">
                 </label>
             </div>`;
         }
@@ -6041,46 +6042,6 @@ function pdfJadwalGuru(grid, kode) {
             return `<iframe src="${f.dataUrl}" title="${escEd(f.name)}" class="w-full h-[420px] rounded-lg border border-slate-200"></iframe>`;
         }
 
-        // Ubah tanggal atau keterangan satu libur (berlaku untuk semester yang sedang dilihat, atau keduanya bila Full 1 Tahun)
-        function alokasiUbahLibur(tgl, field, value) {
-            const sp = getActiveSpace();
-            const sems = sp.activeSemester === 'ALL' ? ['1', '2'] : [sp.activeSemester === '2' ? '2' : '1'];
-            sems.forEach(sem => {
-                const d = alokasiDataSem(sp, sem);
-                const x = (d.libur || []).find(z => z.tgl === tgl);
-                if (!x) return;
-                if (field === 'tgl') { if (!value) return; x.tgl = value; } else { x.ket = value; }
-                d.libur.sort((a, b) => a.tgl.localeCompare(b.tgl));
-            });
-            alokasiSegarkan(sp, sems);
-            persist();
-            renderWorkspace('alokasi-waktu');
-        }
-
-        function alokasiTambahLibur() {
-            const sp = getActiveSpace();
-            const { sem, d } = alokasiData(sp);
-            const dari = document.getElementById('al-libur-dari').value;
-            const sampai = document.getElementById('al-libur-sampai').value || dari;
-            const ket = document.getElementById('al-libur-ket').value.trim() || 'Libur (kalender pendidikan)';
-            if (!dari) { showToast('Isi tanggal libur terlebih dahulu.'); return; }
-            if (sampai < dari) { showToast('Tanggal selesai harus setelah tanggal mulai.'); return; }
-            const ada = new Set(d.libur.map(x => x.tgl));
-            let t = new Date(dari + 'T00:00:00');
-            const akhir = new Date(sampai + 'T00:00:00');
-            let n = 0;
-            for (; t <= akhir; t.setDate(t.getDate() + 1)) {
-                const tgl = alokasiYmd(t);
-                if (!ada.has(tgl)) { d.libur.push({ tgl, ket }); n++; }
-            }
-            d.libur.sort((a, b) => a.tgl.localeCompare(b.tgl));
-            generateKeteranganSemuaRombel(sp, sem, d);
-            if (sp.jurnalResetSyncV1) jurnalIsiOtomatis(true, true);
-            persist();
-            renderWorkspace('alokasi-waktu');
-            showToast(`${n} hari libur ditambahkan.`);
-        }
-
         function alokasiHapusLibur(tgl) {
             const sp = getActiveSpace();
             const { sem, d } = alokasiData(sp);
@@ -6375,10 +6336,7 @@ function pdfJadwalGuru(grid, kode) {
                             <p class="text-xs font-extrabold text-navy uppercase">0. Unggah Kalender Pendidikan &amp; Jadwal Pelajaran</p>
                             <p class="text-[11px] text-slate-600">Cukup dua dokumen ini. Keduanya boleh satu PDF yang sama atau dua berkas terpisah. Hasil baca keduanya digabung, lalu menjadi <strong>keterangan</strong> (tanggal semester, libur, agenda, asesmen, hari &amp; JP tiap kelas) yang langsung dipakai <strong>Prota</strong> dan <strong>Promes</strong>.</p>
                         </div>
-                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 no-print">
-                            ${alokasiSlotDok(sp, d, 'kalender')}
-                            ${alokasiSlotDok(sp, d, 'jadwal')}
-                        </div>
+                        ${alokasiPanelUnggah(sp, d)}
                         ${renderStatusPdf(sp, sem, d)}
                         ${renderKonfirmasiPdf(sp)}
                         ${renderAlokasiSiap(sp)}
@@ -6386,10 +6344,7 @@ function pdfJadwalGuru(grid, kode) {
                     <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
                         <div class="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
                             <div class="flex flex-wrap items-center justify-between gap-2">
-                                <p class="text-xs font-extrabold text-navy">📅 Kalender Pendidikan (arsip &amp; sumber libur)</p>
-                                <label class="no-print inline-flex items-center gap-2 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-extrabold px-3 py-1.5 rounded-xl cursor-pointer">⬆ Ganti berkas kalender
-                                    <input type="file" accept="application/pdf,image/jpeg,image/png" class="hidden" onchange="alokasiUnggahDok(event,'kalender')">
-                                </label>
+                                <p class="text-xs font-extrabold text-navy">📅 Kalender Pendidikan (arsip &amp; sumber libur otomatis)</p>
                             </div>
                             <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
                                 <div class="space-y-2">
@@ -6397,29 +6352,20 @@ function pdfJadwalGuru(grid, kode) {
                                     ${alokasiTautanBerkas(d.kalender, 'kalender')}
                                 </div>
                                 <div class="space-y-2">
-                                    <p class="text-[11px] text-slate-600">Isi tanggal libur dan keterangannya sesuai gambar di samping. Perhitungan hari efektif memakai daftar ini.</p>
+                                    <p class="text-[11px] text-slate-600">Daftar libur terbaca otomatis dari kalender pendidikan. Perhitungan hari efektif memakai daftar ini; tombol Hapus hanya untuk membuang tanggal yang tidak dipakai.</p>
                                     <div class="print-expand max-h-72 overflow-y-auto">
                                         <table class="doc-table text-xs"><thead><tr><th class="w-36">Tanggal</th><th>Keterangan libur</th><th class="no-print w-16">Hapus</th></tr></thead>
                                         <tbody>${liburTampil.map(x => `<tr>
-                                            <td><input type="date" value="${x.tgl}" onchange="alokasiUbahLibur('${x.tgl}','tgl',this.value)" class="w-full border-0 bg-transparent text-xs font-bold p-0"></td>
-                                            <td><input type="text" value="${escEd(x.ket)}" onchange="alokasiUbahLibur('${x.tgl}','ket',this.value)" class="w-full border-0 bg-transparent text-xs p-0"></td>
+                                            <td class="text-xs font-bold">${escEd(fmtTglPendek(x.tgl))}</td>
+                                            <td class="text-xs">${escEd(x.ket)}</td>
                                             <td class="no-print text-center"><button type="button" onclick="alokasiHapusLibur('${x.tgl}')" class="text-red-600 text-[11px] font-bold hover:underline">Hapus</button></td></tr>`).join('') || '<tr><td colspan="3">Belum ada libur.</td></tr>'}</tbody></table>
                                     </div>
-                                    <div class="no-print grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                                        <input type="date" id="al-libur-dari" title="Dari tanggal" class="border border-slate-300 rounded-lg px-2 py-1.5 bg-white">
-                                        <input type="date" id="al-libur-sampai" title="Sampai tanggal (kosongkan jika satu hari)" class="border border-slate-300 rounded-lg px-2 py-1.5 bg-white">
-                                        <input type="text" id="al-libur-ket" placeholder="Keterangan libur" class="border border-slate-300 rounded-lg px-2 py-1.5 bg-white">
-                                    </div>
-                                    <button type="button" onclick="alokasiTambahLibur()" class="no-print bg-navy text-white text-xs font-extrabold px-3 py-1.5 rounded-xl cursor-pointer">+ Tambah libur</button>
                                 </div>
                             </div>
                         </div>
                         <div class="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
                             <div class="flex flex-wrap items-center justify-between gap-2">
-                                <p class="text-xs font-extrabold text-navy">🗓️ Jadwal Pelajaran (arsip &amp; sumber hari mengajar)</p>
-                                <label class="no-print inline-flex items-center gap-2 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-extrabold px-3 py-1.5 rounded-xl cursor-pointer">⬆ Ganti berkas jadwal
-                                    <input type="file" accept="application/pdf,image/jpeg,image/png" class="hidden" onchange="alokasiUnggahDok(event,'jadwal')">
-                                </label>
+                                <p class="text-xs font-extrabold text-navy">🗓️ Jadwal Pelajaran (arsip &amp; sumber hari mengajar otomatis)</p>
                             </div>
                             ${alokasiPratinjau(d.jadwal)}
                             ${alokasiTautanBerkas(d.jadwal, 'jadwal')}

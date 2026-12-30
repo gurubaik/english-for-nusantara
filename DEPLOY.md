@@ -1,50 +1,40 @@
-# Catatan Deploy & Perubahan
+# DEPLOY - English For Nusantara
 
-Aplikasi: English For Nusantara (`index.html`, `belajar.html`) + backend Google Apps Script
-(`Code.gs`) + Supabase (opsional, jalur data utama bila dikonfigurasi).
+## A. Situs statis (GitHub Pages / hosting Cloud)
 
-## 1. Terbitkan situs
+1. `npm test` - 20 uji harus lulus.
+2. `npm run build` - menyalin `index.html`, `belajar.html`, aset, adapter Supabase, dan arsip
+   unduhan yang diizinkan ke `dist/`.
+3. Terbitkan isi `dist/`. Untuk GitHub Pages, ekstrak arsip siap-unggah lalu unggah seluruh
+   isinya ke akar repo (`PANDUAN-GITHUB.md`).
 
-- Hosting Cloud: `npm run build` lalu publikasikan. `dist/` hanya berisi berkas situs
-  (`index.html`, `belajar.html`, aset, `supabase-adapter.js`, `supabase-config.js`, templat xlsx,
-  dan arsip unduhan). `Code.gs` dan `supabase/01_skema.sql` tidak pernah disalin ke `dist/`.
-- GitHub Pages: pakai arsip siap-unggah di folder `downloads/`.
+`dist/` selalu dibersihkan lebih dulu, jadi berkas lama tidak ikut terbit. `Code.gs` dan
+`supabase/01_skema.sql` tidak pernah disalin ke `dist/`; build menolak arsip unduhan yang
+memuat keduanya.
 
-## 2. Deploy ulang server
+## B. Server Apps Script (`Code.gs`)
 
-Deploy > Manage deployments > Edit > Version: New version > Deploy. Jangan buat deployment baru
-agar URL `/exec` tetap sama.
+1. Buka editor Apps Script, ganti seluruh isi `Code.gs`, **Simpan**.
+2. **Deploy > Manage deployments > Edit > Version: New version > Deploy** (jangan membuat
+   deployment baru, agar URL `/exec` tetap sama dan tidak perlu mengubah `DEFAULT_GAS_URL`).
+3. Token (`WA_TOKEN`, `WA_API_KEY`, `ADMIN_KEY`) disimpan di **Script Properties**, bukan di
+   kode.
 
-## 3. Supabase (opsional)
+## C. Supabase (opsional)
 
-1. SQL Editor > tempel `supabase/01_skema.sql` > Run.
-2. Database > Publications > `supabase_realtime` harus memuat `kelas` dan `kelas_revisi`.
-3. Isi `supabase-config.js` dengan `url` dan `anonKey` (kunci publik).
-4. Periksa: lencana login menjadi `Supabase Terhubung`, atau `await efnCekSupabase()` di konsol.
+1. Jalankan `supabase/01_skema.sql` di **SQL Editor** (aman diulang).
+2. Isi `supabase-config.js` dengan Project URL dan publishable key.
+3. Periksa status koneksi di halaman login (lencana **Supabase**) atau di konsol:
+   `await efnCekSupabase()`. Rincian ada di `PANDUAN-SUPABASE.txt`.
+4. Jangan pernah menaruh kunci `sb_secret_...` / `service_role` di `supabase-config.js`.
 
-## 4. Perilaku sinkronisasi
+## D. Perilaku sebelum dan sesudah
 
 | Keadaan | Sebelum | Sesudah |
 |---|---|---|
-| Jam perangkat siswa tertinggal | cap waktu `_ts` lebih kecil -> hasil tugas kalah saat digabung, tidak muncul di portal guru | cap waktu mengikuti jam server (`noteServerTime`), naik monoton |
-| Jam perangkat maju (+3 jam) | cap waktu masa depan mengunci data; suntingan guru selalu kalah | dipangkas ke waktu server (`clampFutureTs_`, toleransi 2 menit) |
-| Perubahan hasil belajar mandiri siswa | tidak memicu render ulang di perangkat guru | `interaktif` masuk tanda tangan data |
-| Polling | tarik seluruh kelas tiap 15/30 detik | cek revisi murah (`getSpaceStamp`) tiap 8/12 detik, tarik penuh hanya bila rev berubah |
-| Kirim hasil interaktif | jeda 5000 ms | jeda 1200 ms |
-| Realtime guru | tidak ada | Supabase Realtime (`siswa`, `kelas_revisi`) + penyegaran saat tab aktif kembali |
-
-## 5. Alokasi Waktu (kalender & jadwal)
-
-Sumber data hanya dua dokumen: Kalender Pendidikan dan Jadwal Pelajaran. Keduanya digabung ke
-satu paket konfirmasi, tidak saling menghapus, lalu membentuk keterangan yang dipakai Prota dan
-Promes. Pembaca PDF menormalkan token pdf.js lebih dulu (`pdfTokenKata`, `pdfTeksRapat`) karena
-pdf.js kerap memberi token multi-kata (`"2-3 Juli"`) dan teks kembar; tanpa itu PDF Excel
-ditolak dengan pesan "teks tidak dikenali". Uji: `tests/alokasi-pdf.test.mjs` (13 uji, memakai
-token pdf.js asli di `tests/fixtures/`).
-
-## 6. Uji
-
-```bash
-npm test    # 13 uji pembaca PDF alokasi waktu
-npm run build
-```
+| Jam perangkat siswa tertinggal | cap waktu `_ts` lebih kecil, hasil tugas kalah saat digabung sehingga tidak muncul di portal guru | jam diselaraskan ke server, `touchField` naik monoton |
+| Jam perangkat maju berjam-jam | data terkunci, suntingan guru selalu kalah | cap waktu dipangkas, suntingan guru menang |
+| Perubahan dari perangkat lain | tidak ada penanda revisi, polling selalu menarik data penuh | `getSpaceStamp` (revisi) lebih dulu, tarik penuh hanya bila berubah |
+| Hasil belajar interaktif siswa | tidak masuk tanda tangan data guru | `interaktif` ikut dalam tanda tangan |
+| Alokasi Waktu | dua tombol unggah, libur diisi manual, menerapkan satu dokumen menghapus yang lain | satu tombol unggah, jenis dikenali otomatis, libur terbaca otomatis, dokumen tidak saling menghapus |
+| PDF Alokasi Waktu | token multi-kata pdf.js dan teks kembar membuat hasil baca 0 agenda | token dipecah per kata dan kata kembar dibuang; kalender 73 agenda, jadwal 21 kelas / 34 kode guru |

@@ -1,98 +1,67 @@
 # Panduan Deploy English For Nusantara ke GitHub Pages
 
-Arsip ini siap unggah: seluruh berkasnya berada di akar zip, jadi hasil ekstrak = akar repo.
+## 1. Isi arsip siap-unggah
 
-## Langkah (lewat web GitHub)
-
-1. Buat repositori baru, misalnya `english-for-nusantara` (publik).
-2. Ekstrak zip, lalu seret SEMUA berkas hasil ekstrak ke **Add file > Upload files**.
-   Pastikan `.nojekyll` ikut (di Linux/macOS tekan Ctrl+H agar berkas tersembunyi tampil;
-   di Windows: View > Tampilkan > Item tersembunyi).
-3. **Settings > Pages**: Source **Deploy from a branch**, Branch **main**, folder **/ (root)**,
-   klik **Save**.
-4. Tunggu 1-3 menit. URL muncul: `https://<nama-user>.github.io/<nama-repo>/`
-
-## Langkah (lewat Git)
-
-```bash
-cd english-for-nusantara
-git init
-git add .
-git commit -m "English For Nusantara"
-git branch -M main
-git remote add origin https://github.com/<nama-user>/english-for-nusantara.git
-git push -u origin main
-```
-
-## Isi arsip
+Semua berkas berada di **akar zip**, jadi setelah diekstrak isinya langsung menjadi akar repo.
 
 | Berkas | Keterangan |
 |---|---|
-| `index.html` | Portal guru, siswa, admin (satu berkas, CSS + JS inline) |
-| `belajar.html` | Materi belajar interaktif (dibuka dalam iframe oleh index.html) |
-| `supabase-adapter.js` | Jembatan Supabase: realtime + jalur data utama |
-| `supabase-config.js` | **Isi `url` dan `anonKey` proyek Supabase Anda di sini** |
+| `index.html` | Portal guru, siswa, admin (aplikasi utama) |
+| `belajar.html` | Materi belajar interaktif (dibuka dalam iframe oleh `index.html`) |
 | `banner.png`, `og-image.jpg` | Aset gambar |
+| `supabase-adapter.js`, `supabase-config.js` | Jalur data Supabase (opsional) |
 | `Template_Perhitungan_Nilai.xlsx` | Templat unduhan |
-| `.nojekyll` | Menonaktifkan Jekyll (aset berawalan garis bawah ikut tersaji) |
-| `PANDUAN-GITHUB.md`, `PANDUAN-SUPABASE.txt`, `DEPLOY.md` | Dokumentasi |
+| `PANDUAN-GITHUB.md`, `PANDUAN-SUPABASE.txt`, `DEPLOY.md` | Panduan |
 
-Arsip ini **tidak** memuat `Code.gs` dan `supabase/01_skema.sql`. Kalau memerlukannya di repo,
-pakai varian "lengkap" atau "lengkap-jekyll" - lihat catatan keamanan di bawah.
+## 2. Langkah unggah
 
-## Alokasi Waktu (kalender & jadwal)
+1. Buat repo publik baru, misalnya `english-for-nusantara`.
+2. Ekstrak zip, lalu unggah **semua berkasnya** ke **Add file > Upload files**.
+3. `Settings > Pages`: Source **Deploy from a branch**, Branch **main**, folder **/ (root)**, **Save**.
+4. Tunggu 1-3 menit, lalu buka `https://<nama-user>.github.io/<nama-repo>/`.
 
-Menu **Alokasi Waktu (Kalender & Jadwal)** hanya meminta DUA dokumen sumber:
+Semua `src`/`href` di kedua HTML bersifat relatif, jadi aman di subpath `/<nama-repo>/`.
 
-1. **Kalender Pendidikan** - menghasilkan tanggal mulai/selesai semester, hari libur, agenda
-   tanpa KBM, tanggal STS/ASAS, patokan rapor.
-2. **Jadwal Pelajaran** - menghasilkan hari mengajar dan JP tiap kelas, kode guru Bahasa Inggris.
+## 3. Arsip yang berisi `Code.gs`
 
-Keduanya boleh satu PDF yang sama atau dua berkas terpisah; hasil baca digabung sehingga
-mengunggah salah satu tidak menghapus yang lain. Setelah diterapkan, keduanya membentuk
-**keterangan**, dan keterangan itulah yang dipakai **Prota** dan **Promes**.
+`Code.gs` adalah kode server Apps Script dan **tidak boleh** tersaji publik: GitHub Pages
+menyajikan setiap berkas di akar repo, sehingga `https://<user>.github.io/<repo>/Code.gs`
+bisa diunduh siapa pun. Kalau Anda memakai varian arsip yang memuat `Code.gs` dan
+`supabase/01_skema.sql`:
 
-Panel "0. Keterangan hasil baca PDF" menampilkan judul dokumen, ringkasan (jumlah agenda,
-kelas, kode guru), daftar catatan NB, dan tabel kode guru.
+- pakai varian **jekyll** (tanpa `.nojekyll`, ada `_config.yml` berisi daftar `exclude`),
+  sehingga kedua berkas tetap ada di repo tetapi tidak terbit di situs;
+- atau jangan unggah kedua berkas itu sama sekali.
 
-### Pembaca PDF menyesuaikan bentuk token pdf.js
+## 4. Alokasi Waktu: hanya dua dokumen sumber
 
-Token `getTextContent()` pdf.js sering berupa beberapa kata dalam satu token (`"2-3 Juli"`,
-`"Juli 2026"`) dan menggambar teks yang sama dua kali dengan pengelompokan berbeda. Pembaca
-menormalkan token lebih dulu (`pdfTokenKata`, `pdfTeksRapat`) sebelum mengenali tanggal dan
-kolom, sehingga PDF Excel/LibreOffice seperti contoh tidak lagi ditolak dengan pesan
-"teks tidak dikenali". Tahun 4 digit tidak lagi dibaca sebagai tanggal, dan rentang yang hanya
-menyebut bulan berakhir di hari terakhir bulan itu.
+Menu **Alokasi Waktu (Kalender & Jadwal)** punya **satu tombol unggah** saja:
 
-Uji regresinya memakai token pdf.js asli: `tests/alokasi-pdf.test.mjs` (13 uji).
+- unggah **Kalender Pendidikan** dan/atau **Jadwal Pelajaran** (PDF; JPG/PNG hanya diarsipkan);
+- jenis dokumen **dikenali otomatis** dari hasil baca, jadi tidak ada pilihan jenis;
+- satu PDF boleh memuat keduanya, dan berkas kedua bisa ditambahkan kemudian tanpa menghapus
+  hasil yang pertama;
+- hari libur **terbaca otomatis** dari agenda kalender - tidak ada lagi isian libur manual;
+  tombol Hapus per baris tetap ada untuk membuang tanggal yang tidak dipakai;
+- hasil baca keduanya menjadi **keterangan** (tanggal semester, libur, agenda, asesmen, hari
+  dan JP tiap kelas) yang dipakai **Prota** dan **Promes**. Panel "Siap dipakai" menyebut apa
+  yang masih kurang dan memberi pintasan ke kedua menu itu.
 
-## Realtime antarperangkat
+## 5. Sinkronisasi antar perangkat
 
-Urutan akses data: **Supabase lebih dulu**, Apps Script menyusul sebagai cadangan.
+- Jam klien diselaraskan ke jam server (`serverTime` dari Apps Script, `waktu` dari Supabase),
+  sehingga cap waktu perubahan (`_ts`) sebanding antar perangkat.
+- Portal guru memeriksa penanda revisi lebih dulu (`getSpaceStamp`) sebelum menarik data
+  penuh; interval 8 detik. Siswa 12 detik.
+- Bila Supabase aktif (`supabase-config.js` terisi), realtime memakai websocket Supabase;
+  bila tidak, aplikasi memakai penarikan berkala Apps Script.
 
-- Siswa: RPC `siswa_masuk` / `siswa_tarik` / `siswa_kirim`, lalu mendengarkan tabel
-  `kelas_revisi` (hanya nomor revisi) untuk tahu kapan harus menarik data.
-- Guru: RPC `guru_simpan` / `guru_tarik` + langganan realtime `siswa` dan `kelas_revisi`.
-- Bila Supabase gagal/mati, aplikasi otomatis memakai Apps Script dengan gerbang revisi
-  (`getSpaceStamp`) dan penarikan berkala 8-12 detik.
-- Cap waktu perubahan diselaraskan ke jam server dan dipangkas bila melebihi 2 menit di depan,
-  sehingga jam perangkat yang berbeda tidak membuat data saling mengunci.
+## 6. Uji
 
-Lencana status ada di halaman login (`Supabase: Terhubung` / `Skema belum dijalankan` /
-`Tidak Aktif`), baris `Supabase: jalur akses` ada di panel Admin > Cek Status Sistem, dan
-pemeriksaan lengkap lewat konsol: `await efnCekSupabase()`.
+```
+npm test        # 20 uji: pembaca PDF alokasi waktu + struktur unggah + libur otomatis
+npm run build   # menyalin sumber ke dist/ (hosting Cloud hanya menyajikan dist/)
+```
 
-## Catatan keamanan
-
-- `supabase-config.js` hanya boleh memuat kunci **publik** (`sb_publishable_...` atau anon key).
-  Jangan pernah menaruh `sb_secret_...` / `service_role` di sana: kunci itu melewati seluruh
-  aturan RLS dan berkas ini tersaji publik.
-- `Code.gs` dan `supabase/01_skema.sql` **tidak boleh** diunggah ke repo publik. GitHub Pages
-  menyajikan setiap berkas di root repo; kalau keduanya ada di sana, siapa pun bisa mengunduh
-  daftar aksi API, aturan penggabungan nilai, dan struktur RLS.
-- Untuk menyimpan `Code.gs` di repo tanpa menerbitkannya, pakai varian **lengkap-jekyll**:
-  ia memuat `_config.yml` dengan `exclude: [Code.gs, supabase, DEPLOY.md]` dan tanpa `.nojekyll`,
-  sehingga berkas tetap ada di repo tetapi tidak terbit di situs.
-- `Code.gs` di-deploy ulang di Apps Script (Deploy > Manage deployments > Edit > Version:
-  New version > Deploy) agar perubahan server aktif. Jangan membuat deployment baru supaya
-  URL `/exec` tidak berubah.
+Uji memuat fungsi langsung dari `index.html`, jadi yang diuji adalah kode yang benar-benar
+terbit. Fixture berisi token teks hasil pdf.js, sehingga uji tidak memerlukan berkas PDF.
